@@ -29,7 +29,7 @@ registerOfflineHandler("stockTake", async (payload) => {
 registerOfflineHandler("customer", async (queued: any) => {
   const { payload, tempId } = queued;
   const doc = await api.customers.create(payload);
-  setOfflineIdRemap(tempId, doc.id);
+  await setOfflineIdRemap(tempId, doc.id);
   useAppStore.setState((state) => ({
     customers: [doc, ...state.customers.filter((c: any) => c.id !== tempId)],
   }));
@@ -64,7 +64,7 @@ registerOfflineHandler("estimate", async (queued: any) => {
   // possible if a partial collection was recorded separately right after
   // creating it) references placeholderId as its invoiceId — remap it to
   // the real document, same as a customer's temp id.
-  setOfflineIdRemap(placeholderId, doc.id);
+  await setOfflineIdRemap(placeholderId, doc.id);
   useAppStore.setState((state) => ({
     estimates: [doc, ...state.estimates.filter((e: any) => e.id !== placeholderId)],
   }));

@@ -1,26 +1,28 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { api } from "../../lib/api";
-import { Card, EmptyState } from "../common/UIPrimitives";
-import { fmtDate, fmtMoney } from "../../lib/format";
+import { fmtDate } from "../../lib/format";
+import { inr } from "../../lib/money";
+import { EmptyNote } from "../ui/blocks";
+import { Group, GroupLabel, GroupRow, PrimaryButton, SecondaryButton, Segmented, StatusChip, type ChipTone } from "../ui/kit";
 
-/* ---- Approvals: staff-submitted purchases above the settings threshold, waiting on the owner ---- */
+/* ---- Approvals ----
+ * Purchases a staff login submitted above the approval limit (Settings), waiting on the owner.
+ * Pending ones come first with Reject / Approve under them; decided ones are a quiet record below. */
 
-function StatusPill({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    pending: "bg-warn-50 text-warn-700",
-    approved: "bg-good-50 text-good-700",
-    rejected: "bg-bad-50 text-bad-700",
-  };
-  return <span className={`rounded-pill px-2.5 py-1 text-xs font-semibold capitalize ${styles[status] || "bg-ink/5 text-mute"}`}>{status}</span>;
-}
+const STATUS: Record<string, { tone: ChipTone; label: string }> = {
+  pending: { tone: "caution", label: "Pending" },
+  approved: { tone: "paid", label: "Approved" },
+  rejected: { tone: "overdue", label: "Rejected" },
+};
+
+type Tab = "pending" | "all";
 
 export function ApprovalsView({ currency }: { currency: string }) {
   const [approvals, setApprovals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"pending" | "all">("pending");
+  const [busy, setBusy] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
+  const [tab, setTab] = useState<Tab>("pending");
 
   useEffect(() => {
     setLoading(true);
@@ -28,16 +30,15 @@ export function ApprovalsView({ currency }: { currency: string }) {
     api.approvals
       .list(tab === "pending" ? "pending" : undefined)
       .then(setApprovals)
-      // The backend 403s a staff account here — surface that plainly rather
-      // than a raw error string, since this screen is owner-only by design.
+      // The backend 403s a staff account here: say so plainly, since this screen is owner-only by design.
       .catch((err: any) =>
-        setError(err?.status === 403 ? "Only the business owner can review approvals." : err?.message || "Couldn't load approvals")
+        setError(err?.status === 403 ? "Only the business owner can review approvals." : err?.message || "Couldn't load approvals"),
       )
       .finally(() => setLoading(false));
   }, [tab]);
 
   const act = async (id: string, action: "approve" | "reject") => {
-    setBusyId(id);
+    setBusy({ id, action });
     setError("");
     try {
       if (action === "approve") await api.approvals.approve(id);
@@ -46,75 +47,75 @@ export function ApprovalsView({ currency }: { currency: string }) {
     } catch (err: any) {
       setError(err?.message || "That didn't go through — try again.");
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
 
+  const waiting = approvals.filter((a) => a.status === "pending");
+  const decided = approvals.filter((a) => a.status !== "pending");
+
+  const row = (a: any) => {
+    const status = STATUS[a.status] || { tone: "neutral" as ChipTone, label: String(a.status || "") };
+    const isBusy = busy?.id === a.id;
+    return (
+      <GroupRow key={a.id} className="py-3">
+        <div className="w-full">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate text-lead font-medium capitalize text-ink">{a.type}</p>
+            <p className="text-caption text-mute">Requested {fmtDate(a.createdAt)}</p>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <p className="text-lead font-medium tabular-nums text-ink">{inr(a.amount, currency)}</p>
+            <StatusChip tone={status.tone} small>{status.label}</StatusChip>
+          </div>
+        </div>
+        {a.payload?.notes && <p className="mt-1.5 text-caption italic text-mute">“{a.payload.notes}”</p>}
+        {a.status === "pending" ? (
+          <div className="mt-3 flex gap-2">
+            <SecondaryButton full={false} className="flex-1" disabled={isBusy} onClick={() => act(a.id, "reject")}>
+              {isBusy && busy?.action === "reject" ? "Rejecting…" : "Reject"}
+            </SecondaryButton>
+            <PrimaryButton size="md" full={false} className="flex-1" disabled={isBusy} onClick={() => act(a.id, "approve")}>
+              {isBusy && busy?.action === "approve" ? "Approving…" : "Approve"}
+            </PrimaryButton>
+          </div>
+        ) : (
+          a.resolvedAt && <p className="mt-1 text-caption text-mute">{status.label} on {fmtDate(a.resolvedAt)}</p>
+        )}
+        </div>
+      </GroupRow>
+    );
+  };
+
   return (
-    <div className="space-y-4 px-5 pb-28">
-      <div className="flex gap-2">
-        {(["pending", "all"] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`rounded-pill px-4 py-2 text-xs font-semibold transition-colors ${
- tab === t ? "bg-brand-500 text-white" : "bg-card border border-line text-mute"
- }`}
-          >
-            {t === "pending" ? "Pending" : "All"}
-          </button>
-        ))}
+    <div className="px-5 pb-28 md:pb-12">
+      <div className="mt-3">
+        <Segmented ariaLabel="Show approvals" value={tab} onChange={(v) => setTab(v as Tab)}
+          options={[{ value: "pending", label: "Pending" }, { value: "all", label: "All" }]} />
       </div>
 
-      {error && <p className="rounded-xl bg-bad-50 px-3 py-2 text-xs font-semibold text-bad-600">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-control bg-bad-100 px-3 py-2.5 text-[14px] leading-[19px] text-bad-600">{error}</p>}
 
       {loading ? (
-        <p className="py-10 text-center text-sm text-faint">Loading…</p>
+        <Group className="mt-4"><p className="px-4 py-8 text-center text-[15px] text-mute">Loading…</p></Group>
       ) : approvals.length === 0 ? (
-        <EmptyState text={tab === "pending" ? "Nothing waiting for approval right now." : "No approval requests yet."} />
+        !error && <Group className="mt-4"><EmptyNote text={tab === "pending" ? "Nothing is waiting for your approval." : "No approval requests yet."} /></Group>
       ) : (
-        <div className="space-y-3">
-          {approvals.map((a) => (
-            <Card key={a.id} className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink capitalize">
-                    {a.type} — {fmtMoney(a.amount, currency)}
-                  </p>
-                  <p className="text-xs text-faint">Requested {fmtDate(a.createdAt)}</p>
-                </div>
-                <StatusPill status={a.status} />
-              </div>
-
-              {a.payload?.notes && <p className="text-xs text-mute italic">"{a.payload.notes}"</p>}
-
-              {a.status === "pending" ? (
-                <div className="flex gap-2 pt-1">
-                  <button
-                    onClick={() => act(a.id, "reject")}
-                    disabled={busyId === a.id}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line py-2 text-xs font-semibold text-ink/70 disabled:opacity-40"
-                  >
-                    <XCircle size={14} /> Reject
-                  </button>
-                  <button
-                    onClick={() => act(a.id, "approve")}
-                    disabled={busyId === a.id}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-500 py-2 text-xs font-semibold text-white disabled:opacity-40"
-                  >
-                    {busyId === a.id ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-                    Approve
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-faint">
-                  {a.status === "approved" ? "Approved" : "Rejected"}
-                  {a.resolvedAt ? ` on ${fmtDate(a.resolvedAt)}` : ""}
-                </p>
-              )}
-            </Card>
-          ))}
-        </div>
+        <>
+          {waiting.length > 0 && (
+            <>
+              <GroupLabel right={<span>{waiting.length}</span>}>Waiting for you</GroupLabel>
+              <Group>{waiting.map(row)}</Group>
+            </>
+          )}
+          {decided.length > 0 && (
+            <>
+              <GroupLabel right={<span>{decided.length}</span>}>Decided</GroupLabel>
+              <Group>{decided.map(row)}</Group>
+            </>
+          )}
+        </>
       )}
     </div>
   );

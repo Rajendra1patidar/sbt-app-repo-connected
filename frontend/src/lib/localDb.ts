@@ -196,6 +196,7 @@ export function kvDelete(key: KvKey): Promise<void> {
 export type ImportResult =
   | "nothing-to-import" // no old copy found (or this page is using localStorage anyway)
   | "imported" // copied, checked, and the old copy deleted
+  | "copied" // copied and checked, old copy deliberately NOT deleted yet (see `keepOld`); delete it with removeLegacy
   | "kept-old-copy" // could not confirm the copy, so the old data was left exactly where it was
   | "unreadable"; // the old data isn't valid JSON: left alone
 
@@ -205,7 +206,11 @@ export type ImportResult =
  * value (it gets the old text and what is there now, and returns the text to keep). Safe to run on
  * every start: with nothing old to import it does nothing, and a failure leaves the old data intact.
  */
-export function importLegacy(key: KvKey, merge: (legacyText: string, currentText: string | null) => string): Promise<ImportResult> {
+export function importLegacy(
+  key: KvKey,
+  merge: (legacyText: string, currentText: string | null) => string,
+  opts?: { keepOld?: boolean },
+): Promise<ImportResult> {
   return inOrder(async (b): Promise<ImportResult> => {
     if (b.name !== "indexeddb") return "nothing-to-import";
 
@@ -227,8 +232,27 @@ export function importLegacy(key: KvKey, merge: (legacyText: string, currentText
       return "kept-old-copy";
     }
 
+    // `keepOld` is for moving several values that belong together: copy and check ALL of them first,
+    // then delete the old ones with removeLegacy, so a failure part-way never leaves them split
+    // between the two places.
+    if (opts?.keepOld) return "copied";
+
     // Safe to delete only now: the data is in IndexedDB and has been read back.
     try { window.localStorage.removeItem(KV_KEYS[key]); } catch { /* ignore */ }
     return "imported";
   });
+}
+
+/** Deletes the old localStorage copy of `key`. Call only after importLegacy said "copied". */
+export function removeLegacy(key: KvKey): void {
+  try { window.localStorage.removeItem(KV_KEYS[key]); } catch { /* ignore */ }
+}
+
+/**
+ * Makes this page use localStorage from now on, even though IndexedDB opened. For when moving the
+ * old data across failed: the old data is still all in localStorage, untouched, so carrying on there
+ * behaves exactly as the app always did. The next start tries IndexedDB again.
+ */
+export function forceLocalStorage(): void {
+  chosen = Promise.resolve(lsBackend);
 }

@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from "react";
-import { ArrowDownToLine, MessageSquare, Send, X } from "lucide-react";
-import { WHATSAPP_GREEN } from "../../lib/constants";
+import { useEffect, useState } from "react";
+import { ArrowDownToLine } from "lucide-react";
+import { MessageIcon, WhatsAppIcon } from "../ui/icons";
+import { Sheet, TextButton } from "../ui/kit";
 import { smsLink, waLink } from "../../lib/contactLinks";
 import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
 import { drawQr, encodeQr, upiPayLink } from "../../lib/qr";
 
-import { IconButton } from "../ui/kit";
-/* ---- InvoiceShareModal ---- */
+/* ---- InvoiceShareModal ----
+ * The bill as an image (drawn on a canvas, below) with one-tap WhatsApp, SMS and download. A sheet like
+ * every other task. The drawing code is unchanged: only the frame around the picture is new. */
 
 export function InvoiceShareModal({ invoice, customer, items, settings, payment, onClose }: any) {
   const [imgUrl, setImgUrl] = useState<string | null>(null);
@@ -159,38 +161,40 @@ export function InvoiceShareModal({ invoice, customer, items, settings, payment,
     ? `Hi ${customer?.name || ""}, payment received on estimate ${invoice.number}. ${fmtMoney(remainingDue, settings.currency)} still due. - ${settings.orgName}`
     : `Hi ${customer?.name || ""}, estimate ${invoice.number} for ${fmtMoney(invoice.total, settings.currency)} due ${fmtDate(invoice.dueDate)}. - ${settings.orgName}`;
 
+  const phone = customer?.phone;
+  const secondaryLink = "flex h-12 items-center justify-center gap-2 rounded-[14px] border border-rule bg-card text-[15px] font-semibold text-brand-600 transition active:scale-[0.985]";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[var(--scrim)] p-0 sm:p-4">
-      <div className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-card px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-sheet">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="font-display text-lg font-semibold text-ink">Share estimate</h3>
-          <IconButton label="Close" className="-mr-1.5" onClick={onClose}><X size={18} /></IconButton>
-        </div>
-        <div className="overflow-hidden rounded-2xl border border-line bg-paper">
-          {imgUrl ? <img src={imgUrl} alt={`Estimate ${invoice.number}`} className="block h-auto w-full" />
-            : <div className="flex h-40 items-center justify-center text-sm text-faint">Generating preview…</div>}
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-faint">Press and hold the image to save it, then share from your gallery — or use the buttons below.</p>
-        <div className="mt-4 grid grid-cols-1 gap-2">
-          <a href={imgUrl || undefined} download={`${invoice.number}.png`} onClick={(e) => { if (!imgUrl) e.preventDefault(); }}
-            className={`flex items-center justify-center gap-2 rounded-full border border-line py-3 text-sm font-semibold text-ink/80 transition active:scale-[0.98] ${!imgUrl ? "opacity-40" : ""}`}>
-            <ArrowDownToLine size={15} /> Download image
+    <Sheet onClose={onClose} title="Share estimate"
+      trailing={<TextButton tone="quiet" onClick={onClose} className="-mr-1 shrink-0 px-1">Done</TextButton>}
+      footer={
+        <div className="flex flex-col gap-2">
+          <a href={phone ? waLink(phone, message) : undefined} target="_blank" rel="noreferrer" aria-disabled={!phone || undefined}
+            onClick={(e) => { if (!phone) e.preventDefault(); }}
+            className={`flex h-[52px] w-full items-center justify-center gap-2 rounded-[14px] bg-brand-500 text-[16px] font-semibold text-white transition active:scale-[0.985] ${!phone ? "pointer-events-none opacity-40" : ""}`}>
+            <WhatsAppIcon size={20} /> Send on WhatsApp
           </a>
-          <a href={customer?.phone ? waLink(customer.phone, message) : undefined} target="_blank" rel="noreferrer"
-            onClick={(e) => { if (!customer?.phone) e.preventDefault(); }}
-            className={`flex items-center justify-center gap-2 rounded-full py-3 text-sm font-semibold text-white transition ${customer?.phone ? "active:scale-[0.98]" : "opacity-40 cursor-not-allowed"}`}
-            style={{ backgroundColor: WHATSAPP_GREEN }}>
-            <Send size={15} /> Send via WhatsApp
-          </a>
-          <a href={customer?.phone ? smsLink(customer.phone, smsMsg) : undefined}
-            onClick={(e) => { if (!customer?.phone) e.preventDefault(); }}
-            className={`flex items-center justify-center gap-2 rounded-full py-3 text-sm font-semibold text-white transition ${customer?.phone ? "active:scale-[0.98]" : "opacity-40 cursor-not-allowed"}`}
-            style={{ backgroundColor: "#4f46e5" }}>
-            <MessageSquare size={15} /> Send via SMS
-          </a>
+          <div className="grid grid-cols-2 gap-2">
+            <a href={imgUrl || undefined} download={`${invoice.number}.png`} aria-disabled={!imgUrl || undefined}
+              onClick={(e) => { if (!imgUrl) e.preventDefault(); }}
+              className={`${secondaryLink} ${!imgUrl ? "pointer-events-none opacity-40" : ""}`}>
+              <ArrowDownToLine size={18} /> Download image
+            </a>
+            <a href={phone ? smsLink(phone, smsMsg) : undefined} aria-disabled={!phone || undefined}
+              onClick={(e) => { if (!phone) e.preventDefault(); }}
+              className={`${secondaryLink} ${!phone ? "pointer-events-none opacity-40" : ""}`}>
+              <MessageIcon size={18} /> Send SMS
+            </a>
+          </div>
+          {!phone && <p className="text-center text-caption text-bad-600">Add a phone number to enable sharing.</p>}
         </div>
-        {!customer?.phone && <p className="mt-2 text-center text-xs text-bad-600">Add a phone number to enable sharing.</p>}
+      }>
+      <div className="overflow-hidden rounded-group border border-line bg-paper">
+        {imgUrl ? <img src={imgUrl} alt={`Estimate ${invoice.number}`} className="block h-auto w-full" />
+          : <div className="flex h-40 items-center justify-center text-[15px] text-mute">Generating preview…</div>}
       </div>
-    </div>
+      <p className="mt-3 text-caption text-mute">Press and hold the image to save it, then share from your gallery, or use the buttons below.</p>
+      <div className="h-3" />
+    </Sheet>
   );
 }

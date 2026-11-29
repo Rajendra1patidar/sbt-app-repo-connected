@@ -6,10 +6,20 @@
  * for why the app *shell* still opens offline even though most data actions
  * don't work without a network).
  *
- * Deliberately backed by localStorage rather than IndexedDB — the queue for
- * a single field worker between sync windows is a handful of entries, well
- * inside localStorage's ~5MB limit, and this avoids pulling in an extra
- * dependency (idb/idb-keyval) for what's a small, flat list of JSON blobs.
+ * Kept in IndexedDB (lib/localDb.ts), with localStorage as the fallback where IndexedDB isn't
+ * available. It used to be localStorage only; it moved because localStorage is a single ~5 MB
+ * pool shared with everything else on the site, and this queue is unsynced business records that
+ * must never be squeezed out. The rules that matter:
+ *   - An action counts as SAVED only once the write has committed. enqueueOfflineAction() returns
+ *     a promise and resolves with the action only then (null = it could not be saved).
+ *   - Every change is a read-modify-write inside ONE IndexedDB transaction, so two open tabs (say
+ *     the browser and the installed app) can't overwrite each other's changes with stale copies.
+ *   - Reads (the "N waiting" badge, the on-screen placeholders) are answered from a copy held in
+ *     memory, loaded when the app starts and refreshed when another tab changes the queue.
+ *   - Only one tab replays the queue at a time (Web Locks), so a reconnect that wakes two tabs
+ *     doesn't send the same payment twice.
+ * Data written by the old version is moved across on start, checked, and only then deleted from
+ * localStorage (see hydrate below).
  *
  * Cross-record references (an offline Estimate for a customer who was also
  * just added offline, a Payment against that same offline Estimate) are
@@ -29,7 +39,8 @@
  *   flushOfflineQueue();                          // called automatically on reconnect + app load
  */
 
-import { currentAccountId, DATA_CACHE_KEY } from "./account";
+import { currentAccountId } from "./account";
+import { kvDelete, kvGet, kvUpdate, importLegacy, removeLegacy, forceLocalStorage, warmUpLocalDb, type KvKey } from "./localDb";
 
 export type OfflineActionType = "challan" | "stockTake" | "payment" | "estimate" | "customer" | "estimateEdit" | "estimateReturn";
 
@@ -46,40 +57,54 @@ export interface OfflineAction {
   attempts?: number;
 }
 
-const STORAGE_KEY = "sbt_offline_queue";
+export interface FailedAction {
+  action: OfflineAction;
+  message: string;
+  status?: number;
+  failedAt: string;
+}
 
-function readAll(): OfflineAction[] {
+const MAX_FAILED = 50;
+
+// ---- The copy held in memory ----
+// Everything here covers ALL accounts on this device; the read functions below narrow it to the
+// signed-in account. Changes are applied here at once (so the screen reacts immediately) and
+// written to storage right behind; once the write has committed, this copy is replaced by what
+// storage actually holds (see commit).
+let queueMem: OfflineAction[] = [];
+let failedMem: FailedAction[] = [];
+let remapMem: Record<string, string> = {};
+
+function parse<T>(text: string | null, fallback: T): T {
+  if (!text) return fallback;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const v = JSON.parse(text);
+    return v == null ? fallback : (v as T);
   } catch {
-    return [];
+    return fallback;
   }
 }
 
 /** Only the signed-in account's actions (older entries with no account tag count as theirs). */
 function readQueue(): OfflineAction[] {
+  void whenReady();
   const me = currentAccountId();
   if (!me) return [];
-  return readAll().filter((a) => !a.accountId || a.accountId === me);
-}
-
-/** Returns false if the browser refused the write (storage full / unavailable). */
-function writeQueue(queue: OfflineAction[]): boolean {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
-    return true;
-  } catch {
-    return false;
-  }
+  return queueMem.filter((a) => !a.accountId || a.accountId === me);
 }
 
 type Listener = (queue: OfflineAction[]) => void;
 const listeners = new Set<Listener>();
+const failedListeners = new Set<(list: FailedAction[]) => void>();
 
 function notify() {
   const queue = readQueue();
   for (const l of listeners) l(queue);
+}
+
+function notifyFailed() {
+  const list = getFailedActions();
+  for (const l of failedListeners) l(list);
 }
 
 /** Subscribe to queue changes (for a "N pending" badge). Returns an unsubscribe fn. */
@@ -99,11 +124,165 @@ export function offlineQueueCount(): number {
   return readQueue().length;
 }
 
+// ---- Loading, and keeping every tab's copy current ----
+
+let readyPromise: Promise<void> | null = null;
+
 /**
- * Returns the queued action, or null if it could NOT be saved (storage full).
- * Callers must check — a null means the work is not safely stored.
+ * Resolves once the queue has been loaded from storage (and anything an older version left in
+ * localStorage has been moved across). Until then the read functions see an empty queue, so code
+ * that is about to look at the queue (the app's data load, replaying it) waits for this first.
  */
-export function enqueueOfflineAction(type: OfflineActionType, payload: any, placeholder?: any): OfflineAction | null {
+export function whenOfflineQueueReady(): Promise<void> {
+  return whenReady();
+}
+function whenReady(): Promise<void> {
+  if (!readyPromise) readyPromise = hydrate();
+  return readyPromise;
+}
+
+// Signed in already (the usual start): begin loading now, so it is done by the time it is needed.
+if (typeof window !== "undefined" && currentAccountId()) {
+  warmUpLocalDb();
+  void whenReady();
+}
+
+const byCreated = (a: OfflineAction, b: OfflineAction) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0);
+
+// What to keep when the old localStorage copy meets what IndexedDB already holds (it only does if a
+// previous start was interrupted part-way). Union by id, so nothing is lost and nothing doubles.
+// With nothing in IndexedDB the old text is kept exactly as it was.
+function mergeQueueText(legacyText: string, currentText: string | null): string {
+  const current = parse<OfflineAction[]>(currentText, []);
+  if (!current.length) return legacyText;
+  const have = new Set(current.map((a) => a.id));
+  const extra = parse<OfflineAction[]>(legacyText, []).filter((a) => a && a.id && !have.has(a.id));
+  return JSON.stringify([...current, ...extra].sort(byCreated));
+}
+function mergeFailedText(legacyText: string, currentText: string | null): string {
+  const current = parse<FailedAction[]>(currentText, []);
+  if (!current.length) return legacyText;
+  const have = new Set(current.map((f) => f.action?.id));
+  const extra = parse<FailedAction[]>(legacyText, []).filter((f) => f && f.action && !have.has(f.action.id));
+  const all = [...current, ...extra].sort((x, y) => (x.failedAt < y.failedAt ? -1 : x.failedAt > y.failedAt ? 1 : 0));
+  return JSON.stringify(all.slice(-MAX_FAILED));
+}
+function mergeRemapText(legacyText: string, currentText: string | null): string {
+  if (!currentText) return legacyText;
+  return JSON.stringify({ ...parse<Record<string, string>>(legacyText, {}), ...parse<Record<string, string>>(currentText, {}) });
+}
+
+async function hydrate(): Promise<void> {
+  try {
+    // Copy the old localStorage data across, but do NOT delete it yet: the three values belong
+    // together, so all of them are copied and checked first. If any copy fails, nothing has been
+    // deleted, and this page simply carries on with localStorage, exactly as the app always did.
+    const keys: KvKey[] = ["queue", "failed", "idRemap"];
+    const results = await Promise.all([
+      importLegacy("queue", mergeQueueText, { keepOld: true }),
+      importLegacy("failed", mergeFailedText, { keepOld: true }),
+      importLegacy("idRemap", mergeRemapText, { keepOld: true }),
+    ]);
+    if (results.includes("kept-old-copy")) {
+      forceLocalStorage();
+    } else {
+      results.forEach((r, i) => { if (r === "copied") removeLegacy(keys[i]); });
+    }
+  } catch {
+    forceLocalStorage(); // anything unexpected: stay on the old, known-good storage
+  }
+  try { await refresh(); } catch { /* start empty; the next change reloads */ }
+  startListening();
+}
+
+/** Replaces the in-memory copy with what storage holds right now. */
+async function refresh(): Promise<void> {
+  const [q, f, r] = await Promise.all([kvGet("queue"), kvGet("failed"), kvGet("idRemap")]);
+  queueMem = parse<OfflineAction[]>(q, []);
+  failedMem = parse<FailedAction[]>(f, []);
+  remapMem = parse<Record<string, string>>(r, {});
+  notify();
+  notifyFailed();
+}
+
+let channel: BroadcastChannel | null = null;
+let listening = false;
+let pending = 0; // changes applied in memory whose write has not finished yet
+let needsReload = false;
+
+function startListening() {
+  if (listening) return;
+  listening = true;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel("sbt-offline-queue");
+      channel.onmessage = () => otherTabChanged();
+    }
+  } catch { /* no cross-tab messages: the visibility check below still catches up */ }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") otherTabChanged(); });
+  }
+}
+
+function otherTabChanged() {
+  if (pending > 0) needsReload = true; // our own writes are still landing: reload when they are done
+  else void refresh().catch(() => { /* keep what we have */ });
+}
+
+function announce() {
+  try { channel?.postMessage(1); } catch { /* ignore */ }
+}
+
+type MemKey = "queue" | "failed" | "idRemap";
+
+function setMem(key: MemKey, value: any) {
+  if (key === "queue") { queueMem = value; notify(); }
+  else if (key === "failed") { failedMem = value; notifyFailed(); }
+  else remapMem = value;
+}
+function getMem(key: MemKey): any {
+  return key === "queue" ? queueMem : key === "failed" ? failedMem : remapMem;
+}
+
+/**
+ * The one way anything changes: `transform` is applied to the memory copy straight away, then
+ * written to storage as a single read-modify-write inside one transaction (durable: waits for the
+ * disk). It must be a pure function of its input, because it runs on both copies. Resolves once
+ * the write has COMMITTED; rejects if it could not be written (the memory copy is then put back to
+ * what storage holds).
+ */
+async function commit<T>(key: MemKey, transform: (cur: T) => T, fallback: T): Promise<T> {
+  setMem(key, transform(getMem(key)));
+  pending++;
+  let ok = false;
+  let committed: T = fallback;
+  try {
+    const text = await kvUpdate(key, (cur) => JSON.stringify(transform(parse<T>(cur, fallback))), { durable: true });
+    committed = parse<T>(text, fallback);
+    ok = true;
+    return committed;
+  } finally {
+    pending--;
+    if (!ok) needsReload = true;
+    // Only when nothing else is in flight is storage's answer the whole truth.
+    if (pending === 0) {
+      if (ok && !needsReload) setMem(key, committed);
+      if (needsReload) {
+        needsReload = false;
+        void refresh().catch(() => { /* keep what we have */ });
+      }
+    }
+    if (ok) announce();
+  }
+}
+
+// ---- Adding, removing and editing queued actions ----
+
+/**
+ * Resolves with the queued action once it is SAFELY STORED, or null if it could NOT be saved
+ * (device storage full or unavailable). Callers must check: null means the work is not stored.
+ */
+export async function enqueueOfflineAction(type: OfflineActionType, payload: any, placeholder?: any): Promise<OfflineAction | null> {
   const action: OfflineAction = {
     id: (crypto as any).randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     type,
@@ -112,62 +291,45 @@ export function enqueueOfflineAction(type: OfflineActionType, payload: any, plac
     accountId: currentAccountId(),
     placeholder,
   };
-  const queue = readAll();
-  queue.push(action);
-  if (!writeQueue(queue)) {
-    // The offline data snapshot is rebuildable and shares the same ~5MB
-    // quota — sacrifice it before sacrificing the user's unsynced work.
-    try { window.localStorage.removeItem(DATA_CACHE_KEY); } catch { /* ignore */ }
-    if (!writeQueue(queue)) return null;
+  const add = (cur: OfflineAction[]) => (cur.some((a) => a.id === action.id) ? cur : [...cur, action]);
+  await whenReady();
+  try {
+    await commit<OfflineAction[]>("queue", add, []);
+  } catch {
+    // The offline data snapshot is rebuildable and shares the device's storage quota — sacrifice
+    // it before sacrificing the user's unsynced work.
+    try {
+      await kvDelete("dataCache");
+      await commit<OfflineAction[]>("queue", add, []);
+    } catch {
+      return null;
+    }
   }
-  notify();
   return action;
 }
 
-function removeFromQueue(id: string) {
-  writeQueue(readAll().filter((a) => a.id !== id));
-  notify();
+/** Fire-and-forget writes for edits the screen doesn't wait on. A failed write puts memory back. */
+function background(p: Promise<unknown>) {
+  p.catch((err) => console.warn("offlineQueue: could not save a change:", err?.message || err));
+}
+
+async function removeFromQueue(id: string): Promise<void> {
+  await commit<OfflineAction[]>("queue", (cur) => cur.filter((a) => a.id !== id), []);
+}
+
+function setAttempts(id: string, attempts: number): Promise<unknown> {
+  return commit<OfflineAction[]>("queue", (cur) => cur.map((a) => (a.id === id ? { ...a, attempts } : a)), []);
 }
 
 // ---- Failed list: actions the server genuinely rejected ----
 // Kept (not silently dropped) so the user can see what didn't go through and
 // retry or discard it from the Estimates screen's "waiting to sync" panel.
-const FAILED_KEY = "sbt_offline_failed";
-const MAX_FAILED = 50;
-
-export interface FailedAction {
-  action: OfflineAction;
-  message: string;
-  status?: number;
-  failedAt: string;
-}
-
-function readFailedAll(): FailedAction[] {
-  try {
-    const raw = window.localStorage.getItem(FAILED_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeFailed(list: FailedAction[]) {
-  try {
-    window.localStorage.setItem(FAILED_KEY, JSON.stringify(list.slice(-MAX_FAILED)));
-  } catch { /* best effort */ }
-}
-
-const failedListeners = new Set<(list: FailedAction[]) => void>();
 
 export function getFailedActions(): FailedAction[] {
+  void whenReady();
   const me = currentAccountId();
   if (!me) return [];
-  return readFailedAll().filter((f) => !f.action.accountId || f.action.accountId === me);
-}
-
-function notifyFailed() {
-  const list = getFailedActions();
-  for (const l of failedListeners) l(list);
+  return failedMem.filter((f) => !f.action.accountId || f.action.accountId === me);
 }
 
 export function subscribeOfflineFailed(listener: (list: FailedAction[]) => void) {
@@ -176,29 +338,34 @@ export function subscribeOfflineFailed(listener: (list: FailedAction[]) => void)
   return () => { failedListeners.delete(listener); };
 }
 
-function addFailed(action: OfflineAction, err: any) {
-  writeFailed([...readFailedAll(), { action, message: err?.message || "The server rejected this change.", status: err?.status, failedAt: new Date().toISOString() }]);
-  notifyFailed();
+/** Adds (or refreshes) the entry for a rejected action. Safe to repeat: one entry per action. */
+function addFailed(action: OfflineAction, err: any): Promise<unknown> {
+  const entry: FailedAction = { action, message: err?.message || "The server rejected this change.", status: err?.status, failedAt: new Date().toISOString() };
+  return commit<FailedAction[]>("failed", (cur) => [...cur.filter((f) => f.action.id !== action.id), entry].slice(-MAX_FAILED), []);
 }
 
 export function discardFailedAction(id: string) {
-  writeFailed(readFailedAll().filter((f) => f.action.id !== id));
-  notifyFailed();
+  background(commit<FailedAction[]>("failed", (cur) => cur.filter((f) => f.action.id !== id), []));
 }
 
 /** Puts a failed action back at the end of the queue. `overwrite` (edits only) drops the "changed elsewhere" check. */
-export function retryFailedAction(id: string, opts?: { overwrite?: boolean }): boolean {
-  const entry = readFailedAll().find((f) => f.action.id === id);
+export async function retryFailedAction(id: string, opts?: { overwrite?: boolean }): Promise<boolean> {
+  await whenReady();
+  const entry = failedMem.find((f) => f.action.id === id);
   if (!entry) return false;
   let action: OfflineAction = { ...entry.action, attempts: 0 };
   if (opts?.overwrite && action.type === "estimateEdit") {
     const { expectedUpdatedAt, ...rest } = action.payload?.payload || {};
     action = { ...action, payload: { ...action.payload, payload: rest } };
   }
-  if (!writeQueue([...readAll(), action])) return false;
-  writeFailed(readFailedAll().filter((f) => f.action.id !== id));
-  notify();
-  notifyFailed();
+  try {
+    // Back in the queue first, then off the failed list: a crash in between leaves it in both
+    // (it retries, and the failed list still shows it) rather than in neither.
+    await commit<OfflineAction[]>("queue", (cur) => (cur.some((a) => a.id === action.id) ? cur : [...cur, action]), []);
+    await commit<FailedAction[]>("failed", (cur) => cur.filter((f) => f.action.id !== id), []);
+  } catch {
+    return false;
+  }
   return true;
 }
 
@@ -208,8 +375,7 @@ export function findQueuedAction(pred: (a: OfflineAction) => boolean): OfflineAc
 }
 
 export function updateQueuedAction(id: string, patch: Partial<OfflineAction>) {
-  writeQueue(readAll().map((a) => (a.id === id ? { ...a, ...patch } : a)));
-  notify();
+  background(commit<OfflineAction[]>("queue", (cur) => cur.map((a) => (a.id === id ? { ...a, ...patch } : a)), []));
 }
 
 // What each action needs to exist first (refs) and what temp id it creates (provides).
@@ -228,17 +394,12 @@ function providesOf(a: OfflineAction): (string | undefined)[] {
   return [];
 }
 
-/**
- * Removes a queued action AND everything queued that depends on what it would
- * have created (e.g. cancelling an unsynced estimate also cancels its queued
- * payments/returns). Returns the removed ids. Callers should refetch/rebuild
- * the on-screen lists afterwards.
- */
-export function cancelQueuedAction(id: string): string[] {
-  const queue = readQueue();
+/** The id plus everything in `queue` that depends on what that action would have created. */
+function cascadeIds(queue: OfflineAction[], id: string): Set<string> {
+  const ids = new Set<string>();
   const target = queue.find((a) => a.id === id);
-  if (!target) return [];
-  const ids = new Set<string>([id]);
+  if (!target) return ids;
+  ids.add(id);
   const provided = new Set<string>(providesOf(target).filter(Boolean) as string[]);
   let changed = true;
   while (changed) {
@@ -252,13 +413,27 @@ export function cancelQueuedAction(id: string): string[] {
       }
     }
   }
-  writeQueue(readAll().filter((a) => !ids.has(a.id)));
-  notify();
-  return [...ids];
+  return ids;
 }
 
-function setAttempts(id: string, attempts: number) {
-  writeQueue(readAll().map((a) => (a.id === id ? { ...a, attempts } : a)));
+/**
+ * Removes a queued action AND everything queued that depends on what it would
+ * have created (e.g. cancelling an unsynced estimate also cancels its queued
+ * payments/returns). Returns the removed ids. Callers should refetch/rebuild
+ * the on-screen lists afterwards.
+ */
+export function cancelQueuedAction(id: string): string[] {
+  const ids = cascadeIds(readQueue(), id);
+  if (!ids.size) return [];
+  // Worked out again on what storage holds (another tab may have changed it); only this account's actions count.
+  const remove = (cur: OfflineAction[]) => {
+    const me = currentAccountId();
+    const mine = cur.filter((a) => !a.accountId || a.accountId === me);
+    const gone = cascadeIds(mine, id);
+    return cur.filter((a) => !gone.has(a.id));
+  };
+  background(commit<OfflineAction[]>("queue", remove, []));
+  return [...ids];
 }
 
 // Server answers that mean "not right now", not "this action is invalid":
@@ -273,30 +448,19 @@ const MAX_SERVER_ERROR_ATTEMPTS = 5;
 // Persisted (not just in-memory) so it survives a page reload mid-sync, and
 // so a record created in an earlier session that hasn't synced yet still
 // resolves correctly once it finally does.
-const REMAP_KEY = "sbt_offline_id_remap";
 
-function readRemap(): Record<string, string> {
+/**
+ * Call once a queued action's real record comes back from the server. Best effort, like it always
+ * was: the new id is usable at once from memory even if it can't be written to storage (the record
+ * already exists on the server, so this must never turn a success into a failure).
+ */
+export async function setOfflineIdRemap(tempId: string, realId: string): Promise<void> {
   try {
-    const raw = window.localStorage.getItem(REMAP_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+    await whenReady();
+    await commit<Record<string, string>>("idRemap", (cur) => ({ ...cur, [tempId]: realId }), {});
+  } catch (err: any) {
+    console.warn("offlineQueue: could not save an id mapping:", err?.message || err);
   }
-}
-
-function writeRemap(map: Record<string, string>) {
-  try {
-    window.localStorage.setItem(REMAP_KEY, JSON.stringify(map));
-  } catch {
-    /* best-effort, same as writeQueue */
-  }
-}
-
-/** Call once a queued action's real record comes back from the server. */
-export function setOfflineIdRemap(tempId: string, realId: string) {
-  const map = readRemap();
-  map[tempId] = realId;
-  writeRemap(map);
 }
 
 /**
@@ -308,13 +472,15 @@ export function setOfflineIdRemap(tempId: string, realId: string) {
  */
 export function resolveOfflineId(id: string | undefined | null): string | undefined {
   if (!id || !id.startsWith("offline-")) return id ?? undefined;
-  const map = readRemap();
-  return map[id] || id;
+  void whenReady();
+  return remapMem[id] || id;
 }
 
 /** True if this id is still an unresolved offline placeholder. */
 export function isUnresolvedOfflineId(id: string | undefined | null): boolean {
-  return !!id && id.startsWith("offline-") && !readRemap()[id];
+  if (!id || !id.startsWith("offline-")) return false;
+  void whenReady();
+  return !remapMem[id];
 }
 
 type Handler = (payload: any) => Promise<void>;
@@ -326,6 +492,27 @@ export function registerOfflineHandler(type: OfflineActionType, handler: Handler
 }
 
 let flushing = false;
+
+/**
+ * Runs `work` only if no other tab is already replaying the queue. When two tabs of the app are
+ * open (the browser and the installed app), a reconnect wakes both; without this they would each
+ * send the same queued payment. Where the browser has no Web Locks, it just runs.
+ */
+async function whileNoOtherTabFlushing(work: () => Promise<void>): Promise<void> {
+  const locks = typeof navigator !== "undefined" ? (navigator as any).locks : null;
+  if (!locks || typeof locks.request !== "function") return work();
+  let started = false;
+  try {
+    await locks.request("sbt-offline-flush", { ifAvailable: true }, async (lock: unknown) => {
+      if (!lock) return; // another tab holds it: it is replaying the queue right now
+      started = true;
+      await work();
+    });
+  } catch (err) {
+    if (started) throw err; // the replay itself failed: don't run it a second time
+    return work(); // the lock could not be requested at all: run without it
+  }
+}
 
 /**
  * Replays every queued action in the order it was created. Stops at the
@@ -346,32 +533,52 @@ export async function flushOfflineQueue(onProgress?: (result: { action: OfflineA
   if (!currentAccountId()) return; // signed out (or login expired) — nothing can sync until they sign back in
   flushing = true;
   try {
-    for (const action of readQueue()) {
-      const handler = handlers[action.type];
-      if (!handler) continue; // handler not registered yet (e.g. store still initializing) — try again next flush
-      try {
-        await handler(action.payload);
-        removeFromQueue(action.id);
-        onProgress?.({ action, ok: true });
-      } catch (err: any) {
-        const status = err?.status;
-        if (RETRY_LATER.has(status)) {
-          break; // not a rejection — keep this and everything after it queued, in order
-        }
-        if (typeof status === "number" && status >= 500) {
-          // Some other server error: could be a passing glitch or a permanent
-          // bug. Retry a few flushes, then give up so it can't block the queue forever.
-          const attempts = (action.attempts || 0) + 1;
-          if (attempts < MAX_SERVER_ERROR_ATTEMPTS) {
-            setAttempts(action.id, attempts);
-            break;
+    await whenReady();
+    await whileNoOtherTabFlushing(async () => {
+      // Another tab may have replayed some of it since this tab last looked.
+      try { if (pending === 0) await refresh(); } catch { /* use what we have */ }
+      for (const action of readQueue()) {
+        if (!readQueue().some((a) => a.id === action.id)) continue; // removed meanwhile (cancelled, or sent by another tab)
+        const handler = handlers[action.type];
+        if (!handler) continue; // handler not registered yet (e.g. store still initializing) — try again next flush
+        try {
+          await handler(action.payload);
+        } catch (err: any) {
+          const status = err?.status;
+          if (RETRY_LATER.has(status)) {
+            break; // not a rejection — keep this and everything after it queued, in order
           }
+          if (typeof status === "number" && status >= 500) {
+            // Some other server error: could be a passing glitch or a permanent
+            // bug. Retry a few flushes, then give up so it can't block the queue forever.
+            const attempts = (action.attempts || 0) + 1;
+            if (attempts < MAX_SERVER_ERROR_ATTEMPTS) {
+              await setAttempts(action.id, attempts).catch(() => undefined);
+              break;
+            }
+          }
+          // Recorded as failed BEFORE it leaves the queue: a crash in between leaves it in both
+          // (it is tried once more, and the failed list de-duplicates), never in neither.
+          try {
+            await addFailed(action, err);
+            await removeFromQueue(action.id);
+          } catch {
+            break; // could not save the outcome: leave it queued and stop
+          }
+          onProgress?.({ action, ok: false, error: err });
+          continue;
         }
-        removeFromQueue(action.id);
-        addFailed(action, err);
-        onProgress?.({ action, ok: false, error: err });
+        // The server accepted it. Taking it off the queue is outside the try above on purpose: if
+        // that write fails it must not be mistaken for the server rejecting the action.
+        try {
+          await removeFromQueue(action.id);
+        } catch (err: any) {
+          console.warn("offlineQueue: sent, but could not remove it from the queue:", err?.message || err);
+          break; // stop here rather than carry on with a queue that may still list what was just sent
+        }
+        onProgress?.({ action, ok: true });
       }
-    }
+    });
   } finally {
     flushing = false;
   }

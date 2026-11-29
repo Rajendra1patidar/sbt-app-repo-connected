@@ -4,7 +4,7 @@ import { LargeTitle, RoundButton } from "../ui/kit";
 
 // A few menu names are too long for a 34px title beside the buttons ("Payments received" would be cut off).
 // The title says the short form; the menu and search keep the full name.
-const SHORT_TITLE: Record<string, string> = { payments: "Payments", challans: "Challans" };
+const SHORT_TITLE: Record<string, string> = { payments: "Payments", challans: "Challans", labour: "Labour", contractors: "Contractors" };
 
 /**
  * Every destination without a title of its own gets the same one: a large title, a quiet

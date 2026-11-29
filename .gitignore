@@ -5,3 +5,6 @@ frontend/dist/
 *.sbtbackup
 *.sbtbackup.zip
 restore-safety-*.json
+
+# Temporary output of frontend/scripts/verify-offline-storage/run.mjs
+frontend/scripts/verify-offline-storage/.build/

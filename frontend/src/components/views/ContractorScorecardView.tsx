@@ -1,17 +1,21 @@
-import React, { useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Phone, Search, Send, Settings, Star } from "lucide-react";
-import { Card, GhostButton } from "../common/UIPrimitives";
+import { useState } from "react";
+import { ActionRow, DetailRow, EmptyNote, StatRow } from "../ui/blocks";
+import { ChevronLeftIcon, ChevronRightIcon, ShareIcon } from "../ui/icons";
+import { Avatar, Field, Group, GroupLabel, GroupRow, IconButton, SearchField, Segmented, Sheet, TextButton, TextInput } from "../ui/kit";
 import { ContractorSharePopup } from "../modals/ContractorSharePopup";
 import { FieldModal } from "../modals/FieldModal";
 import { ScoreRulesModal } from "../modals/ScoreRulesModal";
 import { waLink } from "../../lib/contactLinks";
 import { buildContractorListMessage, buildContractorMessage, capForWhatsApp, printContractorReport } from "../../lib/contractorMessages";
-import { fmtDate, fmtMoney, fmtNum } from "../../lib/format";
+import { fmtDate } from "../../lib/format";
+import { inr, qtyText } from "../../lib/money";
 import { PeriodPreset, getPeriodRange } from "../../lib/period";
 import { estimatePoints } from "../../lib/points";
 
-import { IconButton } from "../ui/kit";
-/* ---- To-Do Tracking (inventory focus, replaces Time Tracking) ---- */
+/* ---- Contractor scorecard ----
+ * Who brings you business and what points they have earned: pick a period, see the total, then the
+ * contractors ranked by what they billed. Tap one for the sheet: phone, points by cement and saria,
+ * every estimate in the period, and share or print. Points settings opens the rules sheet. */
 
 export function ContractorScorecardView({ estimates, items, currency, contractors, scoreRules, onSavePhone, onSaveScoreRule, onRemoveScoreRule, showToast }: any) {
   const [openContractor, setOpenContractor] = useState<string | null>(null);
@@ -124,146 +128,96 @@ export function ContractorScorecardView({ estimates, items, currency, contractor
     setSharePopup(null);
   };
 
-  return (
-    <div className="space-y-3 px-5 pb-28">
-      {/* Period filter */}
-      <div className="mt-1 flex items-center justify-end">
-        <button onClick={() => setShowRulesModal(true)} className="flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-mute hover:bg-paper hover:text-ink">
-          <Settings size={13} /> Points settings
-        </button>
-      </div>
-      <div className="rounded-card border border-line bg-card p-3">
-        <div className="flex gap-1.5">
-          {(["week", "month", "year", "custom"] as PeriodPreset[]).map((p) => (
-            <button key={p} onClick={() => setPreset(p)}
-              className={`flex-1 rounded-full py-1.5 text-xs font-semibold capitalize ${preset === p ? "bg-brand-500 text-white" : "bg-paper text-mute"}`}>
-              {p}
-            </button>
-          ))}
-        </div>
-        {preset === "custom" ? (
-          <div className="mt-2.5 flex items-center gap-2">
-            <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-line px-2.5 py-2 text-xs" />
-            <span className="text-faint">–</span>
-            <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-line px-2.5 py-2 text-xs" />
-          </div>
-        ) : (
-          <div className="mt-2.5 flex items-center justify-between">
-            <IconButton label="Previous period" onClick={() => shiftPeriod(-1)}><ChevronLeft size={16} className="text-mute" /></IconButton>
-            <span className="text-sm font-semibold text-ink">{range.label}</span>
-            <IconButton label="Next period" onClick={() => shiftPeriod(1)}><ChevronRight size={16} className="text-mute" /></IconButton>
-          </div>
-        )}
-      </div>
+  const opened = openContractor ? byContractor[openContractor] : null;
+  const ruleCount = (scoreRules || []).length;
 
-      {overallPoints > 0 && (
-        <div className="relative overflow-hidden rounded-card bg-brand-500 p-5 text-white">
-          <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full bg-brand-500/40" />
-          <div className="relative">
-            <p className="text-xs font-semibold text-white/70">Total contractor points · {range.label}</p>
-            <p className="mt-1 font-display text-3xl font-semibold">{fmtNum(overallPoints)}</p>
-            <p className="mt-1 text-xs font-semibold text-white/70">Default: 1 cement bag = 1 point · 10kg saria = 1 point — adjust in Points settings</p>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div><p className="text-[12px] text-white/60">Cement</p><p className="font-mono text-sm font-semibold">{fmtNum(overallCementQty)} bags</p></div>
-              <div><p className="text-[12px] text-white/60">Saria</p><p className="font-mono text-sm font-semibold">{fmtNum(overallSariaQty)} kg</p></div>
-            </div>
-          </div>
+  return (
+    <div className="px-5 pb-28 md:pb-12">
+      <div className="mt-3">
+        <Segmented ariaLabel="Period" value={preset} onChange={(v) => setPreset(v as PeriodPreset)}
+          options={[{ value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "year", label: "Year" }, { value: "custom", label: "Custom" }]} />
+      </div>
+      {preset === "custom" ? (
+        <Group className="mt-3 grid grid-cols-2 gap-3 p-3">
+          <Field label="From"><TextInput type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} /></Field>
+          <Field label="To"><TextInput type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} /></Field>
+        </Group>
+      ) : (
+        <div className="mt-1 flex items-center justify-between">
+          <IconButton label="Previous period" onClick={() => shiftPeriod(-1)}><ChevronLeftIcon size={20} /></IconButton>
+          <span className="text-[16px] font-medium text-ink">{range.label}</span>
+          <IconButton label="Next period" onClick={() => shiftPeriod(1)}><ChevronRightIcon size={20} /></IconButton>
         </div>
       )}
 
-      {Object.keys(byContractor).length > 0 && (
+      {overallPoints > 0 && (
         <>
-          <div className="relative pt-1">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search contractors..."
-              className="w-full rounded-xl border border-line bg-card py-2.5 pl-9 pr-3 text-sm"
-            />
+          <Group className="mt-3 px-4 py-4">
+            <p className="text-caption text-mute">Total contractor points · {range.label}</p>
+            <p className="mt-0.5 text-hero-md tabular-nums text-ink">{qtyText(overallPoints)}</p>
+          </Group>
+          <div className="mt-3">
+            <StatRow stats={[
+              { label: "Cement", value: `${qtyText(overallCementQty)} bags` },
+              { label: "Saria", value: `${qtyText(overallSariaQty)} kg` },
+              { label: "Contractors", value: String(Object.keys(byContractor).length) },
+            ]} />
           </div>
-          <GhostButton className="w-full justify-center" onClick={() => setSharePopup({ scope: "all" })}><Send size={14} /> Share or print this list</GhostButton>
         </>
       )}
 
+      <Group className="mt-3">
+        <GroupRow onClick={() => setShowRulesModal(true)} chevron className="min-h-[56px] py-2">
+          <p className="text-[16px] text-ink">Points settings</p>
+          <p className="text-caption text-mute">{ruleCount > 0 ? `${ruleCount} custom rule${ruleCount === 1 ? "" : "s"}` : "Cement 1 point a bag, Saria 0.1 point a kg"}</p>
+        </GroupRow>
+      </Group>
+
+      {Object.keys(byContractor).length > 0 && (
+        <SearchField className="mt-4 !h-11" value={search} onChange={setSearch} placeholder="Search contractors" />
+      )}
+
       {contractorNames.length === 0 ? (
-        <Card><p className="text-sm text-faint">{q ? "No contractors match your search." : "No estimates with a contractor name fall in this period."}</p></Card>
-      ) : contractorNames.map((name) => {
-        const c = byContractor[name];
-        const itemRows = Object.values(c.itemMap).sort((a, b) => b.amount - a.amount);
-        const points = c.points;
-        const isOpen = openContractor === name;
-        return (
-          <Card key={name}>
-            <button className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setOpenContractor(isOpen ? null : name)}>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-ink truncate">{name}</p>
-                <p className="mt-0.5 text-xs text-faint truncate">{c.count} estimate{c.count !== 1 ? "s" : ""} · {fmtMoney(c.total, currency)}</p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {points > 0 && (
-                  <span className="flex items-center gap-1 rounded-pill bg-brand-50 px-3 py-1 text-sm font-semibold text-brand-700">
-                    <Star size={13} /> {fmtNum(points)}
-                  </span>
-                )}
-                {isOpen ? <ChevronUp size={18} className="text-faint" /> : <ChevronDown size={18} className="text-faint" />}
-              </div>
-            </button>
-            {isOpen && (
-              <div className="mt-3 border-t border-line pt-3">
-                <button onClick={() => setEditingPhoneFor(name)} className="mb-3 flex w-full items-center justify-between rounded-xl bg-paper px-3 py-2 text-left">
-                  <span className="flex items-center gap-1.5 text-xs text-mute">
-                    <Phone size={13} className="text-faint" />
-                    {phoneFor(name) || "No phone number saved"}
-                  </span>
-                  <span className="text-xs font-semibold text-brand-600">{phoneFor(name) ? "Edit" : "Add"}</span>
-                </button>
-                {(c.cementQty > 0 || c.sariaQty > 0) ? (
-                  <div className="mb-3 space-y-1.5 rounded-xl bg-brand-50/60 px-3 py-2.5">
-                    {c.cementQty > 0 && (
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-ink/70">Cement — {fmtNum(c.cementQty)} bag{c.cementQty !== 1 ? "s" : ""}</span>
-                        <span className="font-semibold text-ink">{fmtNum(c.cementPoints)} pts</span>
-                      </div>
-                    )}
-                    {c.sariaQty > 0 && (
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-ink/70">Saria — {fmtNum(c.sariaQty)} kg</span>
-                        <span className="font-semibold text-ink">{fmtNum(c.sariaPoints)} pts</span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between border-t border-brand-200 pt-1.5 text-sm">
-                      <span className="font-semibold text-brand-700">Total points</span>
-                      <span className="font-semibold text-brand-700">{fmtNum(points)} pts</span>
+        <Group className="mt-4">
+          <EmptyNote text={q ? `No contractors match “${search}”.` : "No estimates with a contractor name fall in this period."} />
+        </Group>
+      ) : (
+        <>
+          <GroupLabel right={<span>{contractorNames.length}</span>}>By amount billed</GroupLabel>
+          <Group>
+            {contractorNames.map((name) => {
+              const c = byContractor[name];
+              return (
+                <GroupRow key={name} onClick={() => setOpenContractor(name)} chevron className="min-h-[64px] py-2.5">
+                  <div className="flex items-center gap-3">
+                    <Avatar name={name} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-lead font-medium text-ink">{name}</p>
+                      <p className="truncate text-caption text-mute">{c.count} estimate{c.count !== 1 ? "s" : ""} · {inr(c.total, currency)}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-lead font-medium tabular-nums text-ink">{qtyText(c.points)}</p>
+                      <p className="text-caption text-mute">points</p>
                     </div>
                   </div>
-                ) : (
-                  <p className="mb-3 text-sm text-faint">No cement or saria on this contractor's estimates in this period.</p>
-                )}
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-faint">Estimates in this period</p>
-                  {c.estimatesList.map((e) => (
-                    <div key={e.id} className="flex items-center justify-between rounded-xl border border-line bg-paper/60 px-3 py-2 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-ink truncate">{e.number || "Estimate"}</p>
-                        <p className="text-xs text-faint">{fmtDate(e.date)} · {fmtMoney(e.total, currency)}</p>
-                      </div>
-                      {e.points > 0 ? (
-                        <span className="shrink-0 text-xs font-semibold text-brand-700">{fmtNum(e.points)} pts</span>
-                      ) : (
-                        <span className="shrink-0 text-xs text-faint">0 pts</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 border-t border-line pt-3">
-                  <GhostButton className="w-full justify-center" onClick={() => setSharePopup({ scope: "single", name })}><Send size={14} /> Share or print</GhostButton>
-                </div>
-              </div>
-            )}
-          </Card>
-        );
-      })}
+                </GroupRow>
+              );
+            })}
+          </Group>
+          <Group className="mt-3">
+            <ActionRow icon={<ShareIcon size={20} />} label="Share or print this list" onClick={() => setSharePopup({ scope: "all" })} />
+          </Group>
+        </>
+      )}
+
+      {openContractor && opened && (
+        <ContractorSheet
+          name={openContractor} c={opened} phone={phoneFor(openContractor)} currency={currency} rangeLabel={range.label}
+          onClose={() => setOpenContractor(null)}
+          onEditPhone={() => setEditingPhoneFor(openContractor)}
+          onShare={() => setSharePopup({ scope: "single", name: openContractor })}
+        />
+      )}
 
       {editingPhoneFor && (
         <FieldModal
@@ -277,7 +231,7 @@ export function ContractorScorecardView({ estimates, items, currency, contractor
 
       {sharePopup && (
         <ContractorSharePopup
-          title={sharePopup.scope === "single" ? sharePopup.name : `${contractorNames.length} contractors`}
+          title={sharePopup.scope === "single" ? sharePopup.name! : `${contractorNames.length} contractors`}
           onFormat={handleShareChoice}
           onCancel={() => setSharePopup(null)}
         />
@@ -293,5 +247,71 @@ export function ContractorScorecardView({ estimates, items, currency, contractor
         />
       )}
     </div>
+  );
+}
+
+/** One contractor in the chosen period: phone, points by material, each estimate, share or print. */
+function ContractorSheet({ name, c, phone, currency, rangeLabel, onClose, onEditPhone, onShare }: any) {
+  const longName = name.length > 22;
+  return (
+    <Sheet onClose={onClose} label={`Contractor ${name}`}
+      title={<span className={longName ? "block whitespace-normal text-[22px] leading-7" : undefined}>{name}</span>}
+      trailing={<TextButton tone="quiet" onClick={onClose} className="-mr-1 shrink-0 px-1">Done</TextButton>}>
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <p className="text-caption text-mute">Points · {rangeLabel}</p>
+          <p className="text-hero-sm tabular-nums text-ink">{qtyText(c.points)}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-caption text-mute">Billed</p>
+          <p className="text-lead font-medium tabular-nums text-ink">{inr(c.total, currency)}</p>
+        </div>
+      </div>
+
+      <Group className="mt-4">
+        <GroupRow onClick={onEditPhone} className="min-h-[52px]">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[16px] text-mute">Phone</span>
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="truncate text-[16px] tabular-nums text-ink">{phone || "Not saved"}</span>
+              <span className="shrink-0 text-[15px] font-medium text-brand-600">{phone ? "Edit" : "Add"}</span>
+            </span>
+          </div>
+        </GroupRow>
+      </Group>
+
+      <GroupLabel>Points</GroupLabel>
+      <Group>
+        {c.cementQty > 0 || c.sariaQty > 0 ? (
+          <>
+            {c.cementQty > 0 && <DetailRow label={`Cement · ${qtyText(c.cementQty)} bag${c.cementQty !== 1 ? "s" : ""}`}>{qtyText(c.cementPoints)} pts</DetailRow>}
+            {c.sariaQty > 0 && <DetailRow label={`Saria · ${qtyText(c.sariaQty)} kg`}>{qtyText(c.sariaPoints)} pts</DetailRow>}
+            <DetailRow label="Total points">{qtyText(c.points)} pts</DetailRow>
+          </>
+        ) : (
+          <p className="px-4 py-5 text-[15px] text-mute">No cement or saria on this contractor's estimates in this period.</p>
+        )}
+      </Group>
+
+      <GroupLabel right={<span>{c.estimatesList.length}</span>}>Estimates in this period</GroupLabel>
+      <Group>
+        {c.estimatesList.map((e: any) => (
+          <GroupRow key={e.id} className="min-h-[56px] py-2">
+            <div className="flex w-full items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-[16px] font-medium text-ink">{e.number || "Estimate"}</p>
+                <p className="truncate text-caption text-mute">{fmtDate(e.date)} · {inr(e.total, currency)}</p>
+              </div>
+              <span className={`shrink-0 text-[15px] tabular-nums ${e.points > 0 ? "font-medium text-ink" : "text-mute"}`}>{qtyText(e.points)} pts</span>
+            </div>
+          </GroupRow>
+        ))}
+      </Group>
+
+      <Group className="mt-4">
+        <ActionRow icon={<ShareIcon size={20} />} label="Share or print" onClick={onShare} />
+      </Group>
+      <div className="h-3" />
+    </Sheet>
   );
 }

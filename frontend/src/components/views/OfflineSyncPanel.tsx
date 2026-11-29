@@ -71,7 +71,7 @@ export function OfflineSyncPanel() {
 
   const retry = async (f: FailedAction, overwrite = false) => {
     if (overwrite && !(await confirm({ title: "Apply your version anyway?", message: "This overwrites whatever was changed on this estimate elsewhere.", confirmLabel: "Apply mine", tone: "danger" }))) return;
-    if (retryFailedAction(f.action.id, { overwrite })) await sync();
+    if (await retryFailedAction(f.action.id, { overwrite })) await sync();
   };
 
   const discard = async (f: FailedAction) => {

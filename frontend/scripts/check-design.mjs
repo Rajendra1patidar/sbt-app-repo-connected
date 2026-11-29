@@ -11,16 +11,8 @@ import { fileURLToPath } from "node:url";
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
 // Old screens nothing imports any more; they are being deleted, so their leftovers don't count.
-const UNUSED = new Set([
-  "components/layout/Sidebar.tsx", "components/layout/Topbar.tsx", "components/layout/BottomNav.tsx",
-  "components/modals/DocumentModal.tsx", "components/modals/StatusChoicePopup.tsx", "components/modals/ItemPickerSheet.tsx",
-  "components/dashboard/AlertStrip.tsx", "components/dashboard/BalanceBeam.tsx", "components/dashboard/DueThisWeek.tsx",
-  "components/dashboard/PositionBar.tsx", "components/dashboard/TodaySnapshot.tsx", "components/dashboard/UnderlineTabs.tsx",
-  // Left behind when Challans moved to ChallansView (step 7); safe to `git rm`.
-  "components/views/DocumentList.tsx", "components/modals/EstimateFilterSheet.tsx", "components/common/SwipeRow.tsx",
-  // Replaced by the shared item sheet (items/ItemSheet.tsx) in step 8; safe to `git rm`.
-  "components/items/ItemDetailDrawer.tsx",
-]);
+// Files that nothing imports can be listed here to skip the checks until they are deleted.
+const UNUSED = new Set([]);
 
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

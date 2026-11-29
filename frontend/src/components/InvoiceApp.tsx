@@ -19,6 +19,7 @@ import { PaymentAllocationModal } from "./modals/PaymentAllocationModal";
 import { PurchaseModal } from "./modals/PurchaseModal";
 import { ReturnModal } from "./modals/ReturnModal";
 import { OfflineSyncPanel } from "./views/OfflineSyncPanel";
+import { LabourSessionSheet } from "./modals/LabourSessionSheet";
 import { OfflineBanner } from "./layout/OfflineBanner";
 import { initOfflineSync } from "../lib/offlineSync";
 import { TransferModal } from "./modals/TransferModal";
@@ -263,7 +264,7 @@ export function InvoiceApp({ onSignOut }: { onSignOut: () => void }) {
       <Route path="/expenses" element={<ExpensesView expenses={expenses} currency={settings.currency} openModal={openModal} removeExpense={removeExpense} />} />
       <Route path="/inventory" element={<ToDoTrackingView items={items} settings={settings} categories={itemCategories} orders={orders} openModal={openModal} reorderSuggestions={reorderSuggestions} deadStock={deadStock} applyStockAdjustments={applyStockAdjustments} godowns={godowns} purchases={purchases} estimates={activeEstimates} removeItem={removeItem} />} />
       <Route path="/stock-adjustments" element={<StockAdjustmentHistoryView items={items} currency={settings.currency} />} />
-      <Route path="/labour" element={<LabourTrackingView sessions={labourSessions} knownWorkers={labourWorkers} onSave={saveLabourSession} onRemove={removeLabourSession} currency={settings.currency} estimates={activeEstimates} items={items} customers={customers} />} />
+      <Route path="/labour" element={<LabourTrackingView sessions={labourSessions} onRemove={removeLabourSession} currency={settings.currency} customers={customers} openModal={openModal} />} />
       <Route path="/contractors" element={<ContractorScorecardView estimates={activeEstimates} items={items} currency={settings.currency} contractors={contractors} scoreRules={scoreRules} onSavePhone={saveContractorPhone} onSaveScoreRule={saveScoreRule} onRemoveScoreRule={removeScoreRule} showToast={showToast} />} />
       <Route path="/vendor-scorecard" element={<VendorScorecardView currency={settings.currency} />} />
       <Route path="/customer-credit" element={<CustomerCreditView currency={settings.currency} />} />
@@ -339,6 +340,8 @@ export function InvoiceApp({ onSignOut }: { onSignOut: () => void }) {
       { key: "amount",   label: "Amount",   type: "number", required: true, placeholder: "0.00" },
       { key: "date",     label: "Date",     type: "date" },
     ]} initial={{ date: today() }} onClose={closeModal} onSave={saveExpense} />;
+
+    if (type === "labourSession") return <LabourSessionSheet sessions={labourSessions} knownWorkers={labourWorkers} customers={customers} estimates={activeEstimates} items={items} currency={settings.currency} onSave={saveLabourSession} onClose={closeModal} />;
 
     if (type === "vendor") return <FieldModal title="New Vendor" fields={[
       { key: "name",     label: "Vendor name",        required: true, placeholder: "Ambuja Cement Distributor" },
@@ -504,6 +507,7 @@ export function InvoiceApp({ onSignOut }: { onSignOut: () => void }) {
     orders: { label: "New order", onClick: () => openModal("order") },
     vendors: { label: "New vendor", onClick: () => openModal("vendor") },
     purchases: { label: "New purchase", onClick: () => openModal("purchase") },
+    labour: { label: "Log a work session", onClick: () => openModal("labourSession") },
   };
 
   return (

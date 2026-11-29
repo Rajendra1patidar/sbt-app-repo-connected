@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/api";
 import { ITEM_CATEGORIES } from "../lib/constants";
 import { fmtMoney, fmtNum, today } from "../lib/format";
-import { enqueueOfflineAction, findQueuedAction, updateQueuedAction, cancelQueuedAction } from "../lib/offlineQueue";
+import { enqueueOfflineAction, findQueuedAction, updateQueuedAction, cancelQueuedAction, whenOfflineQueueReady } from "../lib/offlineQueue";
 import { saveDataCache, loadDataCache } from "../lib/dataCache";
 import { currentAccountId } from "../lib/account";
 import { waitForServer } from "../lib/serverWake";
@@ -204,7 +204,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // server answers. (loadDataCache never returns another account's copy; the derived lists are
     // cleared so nothing from a previous login lingers either.)
     if (!account || shownForAccount !== account) {
-      const cached = await loadDataCache();
+      // The queue is read right after the copy is shown (unsynced work stays visible), so it loads alongside it.
+      const [cached] = await Promise.all([loadDataCache(), whenOfflineQueueReady()]);
       // Reading the saved copy takes a moment. If another load finished meanwhile and put fresh data on
       // screen, applying this older copy now would overwrite it, so look again before using it.
       if (cached && (!account || shownForAccount !== account)) {
@@ -245,6 +246,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         api.reports.deadStock().catch(() => []),
       ]);
       clearTimeout(wakingTimer);
+      await whenOfflineQueueReady(); // normally long done by now; the queue is layered onto the fresh data below
       set((state) => ({
         customers: c,
         items: it,
@@ -285,7 +287,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       const serverDown = err?.status === 0 || err?.status === 502 || err?.status === 503 || err?.status === 504;
       if (serverDown) {
         if (!(!!account && shownForAccount === account)) {
-          const cached = await loadDataCache();
+          const [cached] = await Promise.all([loadDataCache(), whenOfflineQueueReady()]);
           if (cached && !(!!account && shownForAccount === account)) {
             set({ ...cached.data, reorderSuggestions: [], notifications: [], deadStock: [], loading: false, loadError: "", offlineDataAsOf: cached.savedAt });
             const pending = withOfflinePending(get());
@@ -416,7 +418,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       // without the server's current copy), so this only queues a brand-new
       // customer, same as quickAddOfflineCustomer below.
       if (err?.status === 0 && !v.id) {
-        const placeholder = queueOfflineCustomer(set, v);
+        const placeholder = await queueOfflineCustomer(set, v);
         if (!placeholder) return;
         showToast("You're offline — customer saved and will sync automatically once you're back online.");
         closeModal();
@@ -449,7 +451,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         // placeholder's id is usable immediately as the estimate's
         // customerId — see saveDocument's offline branch, which queues that
         // reference and resolves it to the real id once this customer syncs.
-        const placeholder = queueOfflineCustomer(set, v);
+        const placeholder = await queueOfflineCustomer(set, v);
         if (!placeholder) return null;
         showToast("You're offline — customer saved and will sync automatically once you're back online.");
         return placeholder;
@@ -540,7 +542,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       // "we're offline", not a real rejection, so queue it for field staff
       // instead of losing the delivery challan they just filled out.
       if (err?.status === 0) {
-        if (!queueOrWarn("challan", v)) return;
+        if (!(await queueOrWarn("challan", v))) return;
         showToast("You're offline — challan saved and will sync automatically once you're back online.");
         closeModal();
         return;
@@ -889,7 +891,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           if (existing) {
             updateQueuedAction(existing.id, { payload: { id: v.id, payload: { ...payload, expectedUpdatedAt: existing.payload.payload?.expectedUpdatedAt } } });
             set((state) => ({ estimates: state.estimates.map((e: any) => (e.id === v.id ? { ...e, _offlineApplied: (e._offlineApplied || []).filter((x: string) => x !== existing.id) } : e)) }));
-          } else if (!queueOrWarn("estimateEdit", { id: v.id, payload })) {
+          } else if (!(await queueOrWarn("estimateEdit", { id: v.id, payload }))) {
             return;
           }
           applyPending(set, get);
@@ -921,10 +923,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
           previousBalance: payload.previousBalance,
           _offlinePending: true,
         };
-        if (!queueOrWarn("estimate", {
+        if (!(await queueOrWarn("estimate", {
           payload, idempotencyKey, placeholderId,
           partialAmountPaid: v.partialAmountPaid, customerId: v.customerId, date: v.date,
-        }, placeholder)) return;
+        }, placeholder))) return;
         // Stock itself is deliberately left untouched here (unlike Stock Take's
         // optimistic numbers) — estimate lines mix weight/piece units in a way
         // that's easy to get subtly wrong client-side; safer to show the
@@ -1040,7 +1042,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           amount: Number(v.amount),
           _offlinePending: true,
         };
-        if (!queueOrWarn("payment", v, optimistic)) return;
+        if (!(await queueOrWarn("payment", v, optimistic))) return;
         // adds the payment row AND moves the estimate Due -> Partially Paid -> Paid
         applyPending(set, get);
         showToast("You're offline — payment saved and will sync automatically once you're back online.");
@@ -1117,7 +1119,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         for (const t of todo) {
           const pv = { customerId: v.customerId, ...(t.invoiceId ? { invoiceId: t.invoiceId } : {}), amount: t.amount, date: v.date, method: v.method };
           const ph = { id: `offline-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...pv, _offlinePending: true };
-          if (!queueOrWarn("payment", pv, ph)) return;
+          if (!(await queueOrWarn("payment", pv, ph))) return;
         }
         applyPending(set, get);
         showToast("You're offline — payment saved and will sync when you're back online.");
@@ -1150,7 +1152,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     } catch (err: any) {
       if (err?.status === 0) {
         // `date` is fixed now so the return books on the day it really happened, not the sync day.
-        if (!queueOrWarn("estimateReturn", { docId, lines, date: today() })) return;
+        if (!(await queueOrWarn("estimateReturn", { docId, lines, date: today() }))) return;
         applyPending(set, get);
         showToast("You're offline — return saved and will sync when you're back online. Stock and any refund are worked out then.");
         closeModal();
@@ -1370,7 +1372,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       return result;
     } catch (err: any) {
       if (err?.status === 0) {
-        if (!queueOrWarn("stockTake", { lines, reason, godownId })) return null;
+        if (!(await queueOrWarn("stockTake", { lines, reason, godownId }))) return null;
         // Reflect the counted stock locally right away — a godown manager
         // doing a physical count needs to see it take effect immediately,
         // even though the real write hasn't reached the server yet. Synced
@@ -1418,8 +1420,9 @@ function applyPending(set: (p: any) => void, get: () => AppState) {
  * it was saved. Returns false in that case (caller should stop and leave the
  * form open).
  */
-function queueOrWarn(type: Parameters<typeof enqueueOfflineAction>[0], payload: any, placeholder?: any): boolean {
-  if (enqueueOfflineAction(type, payload, placeholder)) return true;
+async function queueOrWarn(type: Parameters<typeof enqueueOfflineAction>[0], payload: any, placeholder?: any): Promise<boolean> {
+  // Resolves only once the action is safely stored on the device (see lib/offlineQueue.ts).
+  if (await enqueueOfflineAction(type, payload, placeholder)) return true;
   useAppStore.getState().showToast("Couldn't save offline — this device's storage is full. Free up space or reconnect, then try again.", { duration: 8000 });
   return false;
 }
@@ -1457,10 +1460,10 @@ export function announcePortalAccess(get: () => AppState, doc: any, portalAccess
  * so it's visible right away. See lib/offlineQueue.ts's remap mechanism for
  * how that temp id resolves to the real one once this customer syncs.
  */
-function queueOfflineCustomer(set: (fn: (state: AppState) => Partial<AppState>) => void, v: any) {
+async function queueOfflineCustomer(set: (fn: (state: AppState) => Partial<AppState>) => void, v: any) {
   const tempId = `offline-cust-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const placeholder = { id: tempId, ...v, _offlinePending: true };
-  if (!queueOrWarn("customer", { payload: v, tempId }, placeholder)) return null;
+  if (!(await queueOrWarn("customer", { payload: v, tempId }, placeholder))) return null;
   set((state) => ({ customers: [placeholder, ...state.customers] }));
   return placeholder;
 }

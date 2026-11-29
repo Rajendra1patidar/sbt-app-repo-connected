@@ -19,10 +19,10 @@ export function Topbar({ onMenu, settings, view, onOpenSearch }: any) {
           title={isDark ? "Switch to light mode" : "Switch to dark mode"}
           className="rounded-full border border-line bg-card p-2 hover:border-brand-200 transition-colors"
         >
-          {isDark ? <Sun size={18} className="text-ink/50" /> : <Moon size={18} className="text-ink/50" />}
+          {isDark ? <Sun size={18} className="text-mute" /> : <Moon size={18} className="text-mute" />}
         </button>
-        <button onClick={onOpenSearch} className="rounded-full border border-line bg-card p-2 hover:border-brand-200 transition-colors"><Search size={18} className="text-ink/50" /></button>
-        <button className="rounded-full border border-line bg-card p-2 hover:border-brand-200 transition-colors hidden sm:inline-flex"><LifeBuoy size={18} className="text-ink/50" /></button>
+        <button onClick={onOpenSearch} className="rounded-full border border-line bg-card p-2 hover:border-brand-200 transition-colors"><Search size={18} className="text-mute" /></button>
+        <button className="rounded-full border border-line bg-card p-2 hover:border-brand-200 transition-colors hidden sm:inline-flex"><LifeBuoy size={18} className="text-mute" /></button>
         <NotificationBell />
       </div>
     </div>

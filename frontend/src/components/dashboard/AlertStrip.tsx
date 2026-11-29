@@ -14,7 +14,7 @@ export function AlertStrip({ alerts }: { alerts: AlertItem[] }) {
 
   return (
     <div>
-      <p className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-ink/30">Needs attention</p>
+      <p className="mb-3 text-micro font-semibold uppercase tracking-wider text-faint">Needs attention</p>
       <div className="flex gap-0 overflow-x-auto">
         {alerts.map((a, i) => {
           const isOpen = openIndex === i;
@@ -27,7 +27,7 @@ export function AlertStrip({ alerts }: { alerts: AlertItem[] }) {
             >
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_ACCENT[a.tone]}`} />
               <span className={`text-[13px] font-medium ${TONE_TEXT[a.tone]}`}>{a.text}</span>
-              {a.detail && <ChevronDown size={12} className={`text-ink/25 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} />}
+              {a.detail && <ChevronDown size={12} className={`text-faint transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} />}
             </button>
           );
         })}
@@ -42,7 +42,7 @@ export function AlertStrip({ alerts }: { alerts: AlertItem[] }) {
             <div className="border-t border-line pt-3">
               {open.detail}
               {open.cta && (
-                <button onClick={open.cta.onClick} className="mt-3 text-[11.5px] font-semibold text-brand-700 hover:underline">
+                <button onClick={open.cta.onClick} className="mt-3 text-micro font-semibold text-brand-700 hover:underline">
                   {open.cta.label} →
                 </button>
               )}
@@ -70,13 +70,13 @@ export function buildDashboardAlerts({ lowStockItems, overdueEstimates, overdueA
             return (
               <div key={it.id} className="flex items-center justify-between text-[12.5px]">
                 <span className="text-ink/70">
-                  {it.name} <span className="text-ink/35">({it.stock ?? 0} left{paceSuggestion?.daysLeft != null ? ` · ~${paceSuggestion.daysLeft}d` : ""})</span>
+                  {it.name} <span className="text-faint">({it.stock ?? 0} left{paceSuggestion?.daysLeft != null ? ` · ~${paceSuggestion.daysLeft}d` : ""})</span>
                 </span>
                 <button onClick={() => openModal?.("order", { itemId: it.id, qty: suggestedQty })} className="shrink-0 font-semibold text-brand-700 hover:underline">Reorder</button>
               </div>
             );
           })}
-          {lowStockItems.length > 5 && <p className="text-[11px] text-ink/35">+{lowStockItems.length - 5} more</p>}
+          {lowStockItems.length > 5 && <p className="text-micro text-faint">+{lowStockItems.length - 5} more</p>}
         </div>
       ),
       cta: { label: "View all items", onClick: () => go("items") },
@@ -94,7 +94,7 @@ export function buildDashboardAlerts({ lowStockItems, overdueEstimates, overdueA
               <span className="font-mono font-semibold text-ink">{fmtMoney(Number(e.total || 0) - Number(e.amountPaid || 0), currency)}</span>
             </div>
           ))}
-          {overdueEstimates.length > 5 && <p className="text-[11px] text-ink/35">+{overdueEstimates.length - 5} more</p>}
+          {overdueEstimates.length > 5 && <p className="text-micro text-faint">+{overdueEstimates.length - 5} more</p>}
         </div>
       ),
       cta: { label: "View overdue estimates", onClick: () => go("estimates", "filter=overdue") },

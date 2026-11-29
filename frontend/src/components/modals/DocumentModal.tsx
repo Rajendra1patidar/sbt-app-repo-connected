@@ -275,12 +275,12 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="font-display text-lg font-bold text-ink">{titleMap[type]}</h3>
-            {!isEditing && <p className="mt-0.5 text-xs font-semibold text-ink/40">{editingDoc?.number || "Number assigned on save"}</p>}
+            {!isEditing && <p className="mt-0.5 text-xs font-semibold text-faint">{editingDoc?.number || "Number assigned on save"}</p>}
           </div>
           <button onClick={onClose} className="rounded-full p-1.5 hover:bg-paper"><X size={18} /></button>
         </div>
-        {customers.length === 0 && !onQuickAddCustomer ? <p className="text-sm text-ink/50">Add a customer first.</p>
-          : activeItems.length === 0 && !onQuickAddItem ? <p className="text-sm text-ink/50">Add an item first.</p>
+        {customers.length === 0 && !onQuickAddCustomer ? <p className="text-sm text-mute">Add a customer first.</p>
+          : activeItems.length === 0 && !onQuickAddItem ? <p className="text-sm text-mute">Add an item first.</p>
           : (
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3">
@@ -291,7 +291,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                     fixed row height the customer field dropped a few px lower
                     than Date/Due date next to it. */}
                 <div className="mb-1 flex h-6 items-center justify-between">
-                  <label className="block text-xs font-semibold text-ink/50">Customer *</label>
+                  <label className="block text-xs font-semibold text-mute">Customer *</label>
                   {onQuickAddCustomer && (
                     <button type="button" onClick={() => setShowAddCustomer(true)}
                       className="flex items-center gap-1.5 rounded-full bg-brand-50 py-1 pl-1.5 pr-3 text-xs font-bold text-brand-700 transition-all duration-150 hover:bg-brand-100 active:scale-95">
@@ -308,12 +308,12 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                 />
               </div>
               <div>
-                <label className="mb-1 flex h-6 items-center text-xs font-semibold text-ink/50">{type === "challan" ? "Delivery date" : "Date"}</label>
+                <label className="mb-1 flex h-6 items-center text-xs font-semibold text-mute">{type === "challan" ? "Delivery date" : "Date"}</label>
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
               </div>
               {type !== "challan" && (
                 <div>
-                  <label className="mb-1 flex h-6 items-center text-xs font-semibold text-ink/50">Due date</label>
+                  <label className="mb-1 flex h-6 items-center text-xs font-semibold text-mute">Due date</label>
                   <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
                 </div>
               )}
@@ -330,13 +330,13 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                     <span className={`block h-5 w-5 rounded-full bg-card transition ${showPreviousBalance ? "translate-x-5" : "translate-x-0"}`} />
                   </button>
                 </div>
-                <p className="mt-2 text-[11px] text-warn-700">{showPreviousBalance ? "Shown on the bill for reference. It is not added to this estimate's total, and those earlier estimates stay open until they are paid." : "Hidden from the bill. Those earlier estimates stay open until they are paid."}</p>
+                <p className="mt-2 text-micro text-warn-700">{showPreviousBalance ? "Shown on the bill for reference. It is not added to this estimate's total, and those earlier estimates stay open until they are paid." : "Hidden from the bill. Those earlier estimates stay open until they are paid."}</p>
               </div>
             )}
 
             <div id="doc-items" className="border-t border-line pt-4">
               <div className="mb-2 flex items-center justify-between">
-                <label className="block text-xs font-semibold text-ink/50">Items * <span className="font-normal text-ink/40">({itemCount})</span></label>
+                <label className="block text-xs font-semibold text-mute">Items * <span className="font-normal text-faint">({itemCount})</span></label>
                 {onQuickAddItem && (
                   <button type="button" onClick={() => setShowAddItem(true)}
                     className="flex items-center gap-1.5 rounded-full bg-brand-50 py-1 pl-1.5 pr-3 text-xs font-bold text-brand-700 transition-all duration-150 hover:bg-brand-100 active:scale-95">
@@ -357,8 +357,8 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                     // an empty row (only possible on an old document) — shown so it can be removed, ignored on save
                     return (
                       <div key={i} id={`line-${i}`} className="flex items-center justify-between gap-2 border-t border-line px-3 py-2 first:border-t-0">
-                        <span className="text-xs text-ink/40">Empty row (ignored when saving)</span>
-                        <button type="button" onClick={() => removeLine(i)} className="rounded-full p-1.5 text-bad-500 hover:bg-bad-50"><Trash2 size={15} /></button>
+                        <span className="text-xs text-faint">Empty row (ignored when saving)</span>
+                        <button type="button" onClick={() => removeLine(i)} className="rounded-full p-1.5 text-bad-600 hover:bg-bad-50"><Trash2 size={15} /></button>
                       </div>
                     );
                   }
@@ -380,11 +380,11 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                         <button type="button" onClick={() => setOpenIdx(isOpen ? -1 : i)} className="min-w-0 text-left">
                           <span className={`flex gap-1.5 ${isOpen ? "flex-wrap items-center" : "items-center"}`}>
                             <span className={`text-sm font-semibold leading-snug text-ink ${isOpen ? "break-words" : "truncate"}`}>{it?.deleted ? `${it.name} (deleted)` : it?.name || "Item"}</span>
-                            {(exceedsStock || exceedsPieces) && <span title="Exceeds stock" className="shrink-0"><AlertTriangle size={14} className="text-warn-500" /></span>}
-                            {isOverridden && <span className="shrink-0 rounded-full bg-warn-50 px-1.5 py-px text-[10px] font-semibold text-warn-700">rate changed</span>}
-                            {isEstimate && lineDiscount > 0 && <span className="shrink-0 rounded-full bg-good-50 px-1.5 py-px text-[10px] font-semibold text-good-700">disc −{fmtMoney(lineDiscount, "")}</span>}
+                            {(exceedsStock || exceedsPieces) && <span title="Exceeds stock" className="shrink-0"><AlertTriangle size={14} className="text-warn-700" /></span>}
+                            {isOverridden && <span className="shrink-0 rounded-full bg-warn-50 px-1.5 py-px text-micro font-semibold text-warn-700">rate changed</span>}
+                            {isEstimate && lineDiscount > 0 && <span className="shrink-0 rounded-full bg-good-50 px-1.5 py-px text-micro font-semibold text-good-700">disc −{fmtMoney(lineDiscount, "")}</span>}
                           </span>
-                          <span className="block truncate text-[11.5px] text-ink/50">
+                          <span className="block truncate text-micro text-mute">
                             {Number(ln.qty || 0)} {unit}{isEstimate ? ` × ${fmtMoney(Number(ln.rate || 0), "")}` : ""}{isWeight && Number(ln.piecesQty) > 0 ? ` · ${ln.piecesQty} pcs` : ""} · stock {stockText}
                           </span>
                         </button>
@@ -397,7 +397,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                           <div className="grid grid-cols-2 gap-2">
                             {isEstimate && (
                               <div>
-                                <span className="mb-0.5 block text-[11px] font-semibold text-ink/40">Rate{isWeight ? " / kg" : ""}</span>
+                                <span className="mb-0.5 block text-micro font-semibold text-faint">Rate{isWeight ? " / kg" : ""}</span>
                                 <button type="button" onClick={() => setRateEditIndex(i)}
                                   className={`relative flex w-full items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-sm font-semibold tabular-nums ${isOverridden ? "border-warn-200 bg-warn-50 text-warn-700" : "border-brand-100 bg-brand-50 text-brand-700"}`}>
                                   <span className="truncate">{fmtMoney(Number(ln.rate || 0), "")}</span>
@@ -407,7 +407,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                             )}
                             {isEstimate && (
                               <div>
-                                <span className="mb-0.5 block text-[11px] font-semibold text-ink/40">Discount</span>
+                                <span className="mb-0.5 block text-micro font-semibold text-faint">Discount</span>
                                 <input type="number" min="0" max={lineGross || undefined} value={ln.discountAmount || ""}
                                   onChange={(e) => updateLine(i, { discountAmount: e.target.value })}
                                   placeholder="0" className="w-full rounded-lg border border-line bg-card px-2 py-1.5 text-sm" />
@@ -416,11 +416,11 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                             {isWeight && (
                               <>
                                 <div>
-                                  <span className="mb-0.5 block text-[11px] font-semibold text-ink/40">Pieces removed</span>
+                                  <span className="mb-0.5 block text-micro font-semibold text-faint">Pieces removed</span>
                                   <input type="number" min="1" value={ln.piecesQty ?? ""} onChange={(e) => updateLine(i, { piecesQty: e.target.value })} placeholder="0" className="w-full rounded-lg border border-line bg-card px-2 py-1.5 text-sm" />
                                 </div>
                                 {Number(it?.avgWeightPerPiece) > 0 && (
-                                  <div className="flex items-end pb-1.5 text-[11px] text-ink/40">
+                                  <div className="flex items-end pb-1.5 text-micro text-faint">
                                     avg {Number(it.avgWeightPerPiece).toFixed(2)}kg/pc — expect ~{(Number(it.avgWeightPerPiece) * Number(ln.piecesQty || 0)).toFixed(1)}kg
                                   </div>
                                 )}
@@ -428,7 +428,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                             )}
                             {godowns && godowns.length > 1 && (
                               <div className="col-span-2">
-                                <span className="mb-0.5 block text-[11px] font-semibold text-ink/40">Dispatch from</span>
+                                <span className="mb-0.5 block text-micro font-semibold text-faint">Dispatch from</span>
                                 <div className="relative">
                                   <select
                                     value={ln.godownId || godowns.find((g: any) => g.isDefault)?.id || godowns[0]?.id || ""}
@@ -437,13 +437,13 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
                                   >
                                     {godowns.map((g: any) => <option key={g.id} value={g.id}>{g.name}{g.isDefault ? " (Default)" : ""}</option>)}
                                   </select>
-                                  <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink/40" />
+                                  <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint" />
                                 </div>
                               </div>
                             )}
                           </div>
                           <div className="mt-2 flex items-center justify-between">
-                            <span className="text-[11px] text-ink/40">{isEstimate && it ? `List rate ${fmtMoney(Number(it.sellingPrice || 0), "")}` : ""}</span>
+                            <span className="text-micro text-faint">{isEstimate && it ? `List rate ${fmtMoney(Number(it.sellingPrice || 0), "")}` : ""}</span>
                             <button type="button" onClick={() => removeLine(i)} className="flex items-center gap-1 text-xs font-semibold text-bad-600"><Trash2 size={13} /> Remove</button>
                           </div>
                         </div>
@@ -458,7 +458,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
             {/* quick totals for the items, right above the contractor name */}
             <div className="flex items-center justify-between gap-2 rounded-xl border border-brand-100 bg-brand-50 px-3 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 rounded-full bg-brand-600 px-2.5 py-0.5 text-xs font-bold text-white">{itemCount} item{itemCount === 1 ? "" : "s"}</span>
+                <span className="shrink-0 rounded-full bg-brand-500 px-2.5 py-0.5 text-xs font-bold text-white">{itemCount} item{itemCount === 1 ? "" : "s"}</span>
                 <span className="truncate text-xs text-brand-700">Qty <b className="font-semibold">{totalQty.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</b></span>
               </div>
               {type === "estimate" && <span className="shrink-0 font-display text-base font-bold tabular-nums text-brand-700">{fmtMoney(itemsSubtotal, "")}</span>}
@@ -467,39 +467,39 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
             {type === "estimate" && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-ink/50">Contractor name</label>
+                  <label className="mb-1 block text-xs font-semibold text-mute">Contractor name</label>
                   <input list="contractor-names" value={contractorName} onChange={(e) => setContractorName(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
                   <datalist id="contractor-names">{knownContractors.map((n) => <option key={n} value={n} />)}</datalist>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-ink/50">Destination</label>
+                  <label className="mb-1 block text-xs font-semibold text-mute">Destination</label>
                   <input list="destination-names" value={destination} onChange={(e) => { setDestination(e.target.value); setDestinationTouched(true); }} placeholder="Place / area" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
                   <datalist id="destination-names">{knownDestinations.map((n) => <option key={n} value={n} />)}</datalist>
-                  <p className="mt-1 text-[11px] text-ink/40">Auto-filled from the customer's saved location — edit if this delivery goes elsewhere.</p>
+                  <p className="mt-1 text-micro text-faint">Auto-filled from the customer's saved location — edit if this delivery goes elsewhere.</p>
                 </div>
               </div>
             )}
             {type === "estimate" && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-ink/50">Freight cost</label>
+                  <label className="mb-1 block text-xs font-semibold text-mute">Freight cost</label>
                   <input type="number" min="0" value={freightCost} onChange={(e) => setFreightCost(e.target.value)} placeholder="0" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-ink/50">Labour cost</label>
+                  <label className="mb-1 block text-xs font-semibold text-mute">Labour cost</label>
                   <input type="number" min="0" value={labourCost} onChange={(e) => setLabourCost(e.target.value)} placeholder="0" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
                 </div>
               </div>
             )}
             <div>
-              <label className="mb-1 block text-xs font-semibold text-ink/50">Notes</label>
+              <label className="mb-1 block text-xs font-semibold text-mute">Notes</label>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" />
             </div>
 
             {overCreditLimit && (
               <div className="rounded-xl border border-bad-200 bg-bad-50 px-4 py-3">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle size={15} className="mt-0.5 shrink-0 text-bad-500" />
+                  <AlertTriangle size={15} className="mt-0.5 shrink-0 text-bad-600" />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-bad-800">Over {selectedCustomer?.name}'s credit limit</p>
                     <p className="mt-0.5 text-xs text-bad-700">
@@ -512,58 +512,58 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
 
             <div className="space-y-1 rounded-xl bg-paper px-4 py-3">
               {type === "estimate" && (
-                <div className="flex items-center justify-between text-xs font-semibold text-ink/50"><span>Items subtotal</span><span>{itemsGrossSubtotal.toFixed(2)}</span></div>
+                <div className="flex items-center justify-between text-xs font-semibold text-mute"><span>Items subtotal</span><span>{itemsGrossSubtotal.toFixed(2)}</span></div>
               )}
               {type === "estimate" && itemsDiscountTotal > 0 && (
                 <div className="flex items-center justify-between text-xs text-bad-600"><span>Discount</span><span>-{itemsDiscountTotal.toFixed(2)}</span></div>
               )}
               {type === "estimate" && (Number(freightCost || 0) > 0 || Number(labourCost || 0) > 0 || previousDue > 0) && (
                 <>
-                  {Number(freightCost || 0) > 0 && <div className="flex items-center justify-between text-xs text-ink/50"><span>Freight</span><span>{Number(freightCost).toFixed(2)}</span></div>}
-                  {Number(labourCost || 0) > 0 && <div className="flex items-center justify-between text-xs text-ink/50"><span>Labour</span><span>{Number(labourCost).toFixed(2)}</span></div>}
-                  {previousDue > 0 && <div className="flex items-center justify-between text-xs text-ink/50"><span>Previous due</span><span>{previousDue.toFixed(2)}</span></div>}
+                  {Number(freightCost || 0) > 0 && <div className="flex items-center justify-between text-xs text-mute"><span>Freight</span><span>{Number(freightCost).toFixed(2)}</span></div>}
+                  {Number(labourCost || 0) > 0 && <div className="flex items-center justify-between text-xs text-mute"><span>Labour</span><span>{Number(labourCost).toFixed(2)}</span></div>}
+                  {previousDue > 0 && <div className="flex items-center justify-between text-xs text-mute"><span>Previous due</span><span>{previousDue.toFixed(2)}</span></div>}
                 </>
               )}
               <div className="flex items-center justify-between border-t border-line/70 mt-1 pt-2">
-                <span className="text-sm font-semibold text-ink/50">Total</span>
+                <span className="text-sm font-semibold text-mute">Total</span>
                 <span className="font-display text-lg font-bold text-ink">{total.toFixed(2)}</span>
               </div>
               {type === "estimate" && !isEditing && previousBalance > 0 && (
-                <div className="flex items-center justify-between text-xs text-ink/50"><span>Previous balance (not in the total)</span><span>{previousBalance.toFixed(2)}</span></div>
+                <div className="flex items-center justify-between text-xs text-mute"><span>Previous balance (not in the total)</span><span>{previousBalance.toFixed(2)}</span></div>
               )}
             </div>
 
             {showPaymentPanel && (
               <div id="doc-payment">
-                <label className="mb-2 block text-xs font-semibold text-ink/50">Payment status</label>
+                <label className="mb-2 block text-xs font-semibold text-mute">Payment status</label>
                 <div className="grid grid-cols-4 gap-1.5">
                   {PAYMENT_CHOICES.map((c) => (
                     <button
                       key={c.key} type="button" onClick={() => setPaymentChoice(c.key)}
-                      className={`rounded-xl px-1 py-2 text-xs font-semibold transition ${paymentChoice === c.key ? "bg-brand-600 text-white" : "bg-paper text-ink/60"}`}
+                      className={`rounded-xl px-1 py-2 text-xs font-semibold transition ${paymentChoice === c.key ? "bg-brand-500 text-white" : "bg-paper text-mute"}`}
                     >
                       {c.label}
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[11px] text-ink/40">{PAYMENT_CHOICES.find((c) => c.key === paymentChoice)?.desc}</p>
+                <p className="mt-1.5 text-micro text-faint">{PAYMENT_CHOICES.find((c) => c.key === paymentChoice)?.desc}</p>
 
                 {isPartialChoice && (
                   <div className="mt-2 rounded-xl border border-line bg-paper/60 p-3">
-                    <label className="mb-1 block text-xs font-semibold text-ink/50">Amount received now</label>
+                    <label className="mb-1 block text-xs font-semibold text-mute">Amount received now</label>
                     <input
                       type="number" min="0" max={total} value={partialAmount}
                       onChange={(e) => setPartialAmount(e.target.value)}
                       placeholder="0" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm"
                     />
                     {partialAmount !== "" && !partialValid && (
-                      <p className="mt-1 text-[11px] text-bad-600">Enter an amount more than 0 and less than {fmtMoney(total, "")}.</p>
+                      <p className="mt-1 text-micro text-bad-600">Enter an amount more than 0 and less than {fmtMoney(total, "")}.</p>
                     )}
                   </div>
                 )}
 
                 <div className="mt-2 flex items-center justify-between rounded-xl bg-paper px-4 py-2.5">
-                  <span className="text-xs font-semibold text-ink/50">Balance due after saving</span>
+                  <span className="text-xs font-semibold text-mute">Balance due after saving</span>
                   <span className="font-display text-sm font-bold text-ink">{fmtMoney(balanceAfter, "")}</span>
                 </div>
               </div>
@@ -574,7 +574,7 @@ export function DocumentModal({ type, customers, items, godowns, estimates, edit
         <div className="mt-6 flex gap-3">
           <button onClick={onClose} className="flex-1 rounded-full border border-line py-3 text-sm font-semibold text-ink/70">Cancel</button>
           <button disabled={saving} onClick={handleSaveClick}
-            className="flex-1 rounded-full bg-brand-600 py-3 text-sm font-semibold text-white disabled:opacity-40">{saving ? "Saving…" : isEditing ? "Save changes" : `Save ${type}`}</button>
+            className="flex-1 rounded-full bg-brand-500 py-3 text-sm font-semibold text-white disabled:opacity-40">{saving ? "Saving…" : isEditing ? "Save changes" : `Save ${type}`}</button>
         </div>
       </div>
       {rateEditIndex !== null && (() => {

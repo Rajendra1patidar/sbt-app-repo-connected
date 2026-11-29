@@ -24,7 +24,7 @@ export function BottomNav({ active, onNav, onMore, onQuickAction }: any) {
                 <button key={a.key} onClick={() => { onQuickAction(a.key); setFabOpen(false); }}
                   style={{ animationDelay: `${i * 30}ms` }}
                   className="animate-pop-in flex items-center gap-2 rounded-pill bg-card border border-line pl-4 pr-3 py-2.5 shadow-card text-sm font-semibold text-ink/80">
-                  {a.label} <Icon size={16} className="text-brand-500" />
+                  {a.label} <Icon size={16} className="text-brand-600" />
                 </button>
               );
             })}
@@ -35,8 +35,8 @@ export function BottomNav({ active, onNav, onMore, onQuickAction }: any) {
             const Icon = n.icon; const isActive = active === n.id;
             return (
               <button key={n.id} onClick={() => onNav(n.id)} className="flex flex-col items-center gap-1 px-3 py-1">
-                <Icon size={20} className={isActive ? "text-brand-500" : "text-ink/35"} />
-                <span className={`text-[10px] font-semibold ${isActive ? "text-brand-500" : "text-ink/35"}`}>{n.label}</span>
+                <Icon size={20} className={isActive ? "text-brand-600" : "text-faint"} />
+                <span className={`text-micro font-semibold ${isActive ? "text-brand-600" : "text-faint"}`}>{n.label}</span>
               </button>
             );
           })}
@@ -48,14 +48,14 @@ export function BottomNav({ active, onNav, onMore, onQuickAction }: any) {
             const Icon = n.icon; const isActive = active === n.id;
             return (
               <button key={n.id} onClick={() => onNav(n.id)} className="flex flex-col items-center gap-1 px-3 py-1">
-                <Icon size={20} className={isActive ? "text-brand-500" : "text-ink/35"} />
-                <span className={`text-[10px] font-semibold ${isActive ? "text-brand-500" : "text-ink/35"}`}>{n.label}</span>
+                <Icon size={20} className={isActive ? "text-brand-600" : "text-faint"} />
+                <span className={`text-micro font-semibold ${isActive ? "text-brand-600" : "text-faint"}`}>{n.label}</span>
               </button>
             );
           })}
           <button onClick={onMore} className="flex flex-col items-center gap-1 px-3 py-1">
-            <Menu size={20} className="text-ink/35" />
-            <span className="text-[10px] font-semibold text-ink/35">More</span>
+            <Menu size={20} className="text-faint" />
+            <span className="text-micro font-semibold text-faint">More</span>
           </button>
         </nav>
       </div>

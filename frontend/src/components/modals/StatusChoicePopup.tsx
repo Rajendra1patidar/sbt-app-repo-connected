@@ -5,22 +5,22 @@ import { fmtMoney } from "../../lib/format";
 const CHOICES = [
   {
     key: "paid", status: "Paid", advance: false,
-    icon: CheckCircle2, iconBg: "bg-good-50", iconFg: "text-good-500",
+    icon: CheckCircle2, iconBg: "bg-good-50", iconFg: "text-good-600",
     title: "Paid", desc: "Customer has paid in full",
   },
   {
     key: "partial", status: "Due", advance: false,
-    icon: Wallet, iconBg: "bg-brand-50", iconFg: "text-brand-500",
+    icon: Wallet, iconBg: "bg-brand-50", iconFg: "text-brand-600",
     title: "Partial Payment", desc: "Customer is paying part of it now",
   },
   {
     key: "due", status: "Due", advance: false,
-    icon: Clock, iconBg: "bg-warn-50", iconFg: "text-warn-500",
+    icon: Clock, iconBg: "bg-warn-50", iconFg: "text-warn-700",
     title: "Due", desc: "Payment pending",
   },
   {
     key: "advance", status: "Paid", advance: true,
-    icon: PackageCheck, iconBg: "bg-brand-50", iconFg: "text-brand-500",
+    icon: PackageCheck, iconBg: "bg-brand-50", iconFg: "text-brand-600",
     title: "Advance Booking", desc: "Paid now, collected in batches",
   },
 ];
@@ -60,7 +60,7 @@ export function StatusChoicePopup({ total, currency, onChoose, onCancel }: any) 
                   <span className="block text-xs text-mute">{c.desc}</span>
                 </span>
                 <span
-                  className={`h-5 w-5 shrink-0 rounded-full border-[1.5px] flex items-center justify-center text-[11px] font-semibold text-white transition-colors ${
+                  className={`h-5 w-5 shrink-0 rounded-full border-[1.5px] flex items-center justify-center text-micro font-semibold text-white transition-colors ${
  isSelected ? "border-brand-500 bg-brand-500" : "border-line bg-card"
  }`}
                 >

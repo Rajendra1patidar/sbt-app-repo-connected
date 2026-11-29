@@ -89,22 +89,22 @@ export function TodaySnapshot({ estimates, payments, expenses, purchases, curren
   return (
     <div>
       <p className="font-display text-[52px] font-bold leading-none tracking-tight text-ink">{heroDisplay}</p>
-      <p className="mt-2 text-[13.5px] text-ink/45">
+      <p className="mt-2 text-[13.5px] text-mute">
         net today — {delta >= 0 ? "up" : "down"} {fmtMoney(Math.abs(delta), currency)} from this time yesterday
       </p>
 
       <div className="mt-6 flex gap-8 border-t border-line pt-5">
         <div>
           <p className="font-mono text-[19px] font-semibold text-ink">{salesDisplay}</p>
-          <p className="mt-1 text-[10.5px] text-ink/40">Sales</p>
+          <p className="mt-1 text-micro text-faint">Sales</p>
         </div>
         <div>
           <p className="font-mono text-[19px] font-semibold text-ink">{receivedDisplay}</p>
-          <p className="mt-1 text-[10.5px] text-ink/40">Received</p>
+          <p className="mt-1 text-micro text-faint">Received</p>
         </div>
         <div>
           <p className="font-mono text-[19px] font-semibold text-ink">{outflowDisplay}</p>
-          <p className="mt-1 text-[10.5px] text-ink/40">Outflow</p>
+          <p className="mt-1 text-micro text-faint">Outflow</p>
         </div>
       </div>
     </div>

@@ -53,9 +53,9 @@ function SalesSpark({ estimates }: { estimates: any[] }) {
   return (
     <div className="mx-2.5 mt-4 mb-1 rounded-xl bg-white/[0.04] px-2.5 pt-2.5 pb-2">
       <div className="flex items-center justify-between">
-        <span className="text-[9.5px] uppercase tracking-wide text-sidebarHeading">7-day sales</span>
+        <span className="text-micro uppercase tracking-wide text-sidebarHeading">7-day sales</span>
         {change != null && (
-          <span className={`font-mono text-[10px] font-semibold ${change >= 0 ? "text-good-400" : "text-bad-400"}`}>{change >= 0 ? "↑" : "↓"} {Math.abs(change)}%</span>
+          <span className={`font-mono text-micro font-semibold ${change >= 0 ? "text-good-600" : "text-bad-600"}`}>{change >= 0 ? "↑" : "↓"} {Math.abs(change)}%</span>
         )}
       </div>
       <div className="mt-1 flex items-end justify-between gap-2">
@@ -148,7 +148,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
             </div>
             <div className="min-w-0">
               <p className="font-display text-[13.5px] font-medium leading-tight text-white truncate">{settings.orgName}</p>
-              {settings.email && <p className="truncate text-[10.5px] leading-tight text-sidebarHeading">{settings.email}</p>}
+              {settings.email && <p className="truncate text-micro leading-tight text-sidebarHeading">{settings.email}</p>}
             </div>
             <button onClick={onClose} className="ml-auto rounded-full p-1.5 text-sidebarText hover:bg-white/5 md:hidden">✕</button>
           </div>
@@ -157,14 +157,14 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
             <div className="mx-2.5 mt-3 flex gap-1.5">
               {overdueCount > 0 && (
                 <button onClick={() => navTo("estimates")} className="flex flex-1 items-center gap-1.5 rounded-lg bg-bad-500/15 px-2.5 py-1.5 text-left">
-                  <AlertTriangle size={12} className="shrink-0 text-bad-400" />
-                  <span className="truncate text-[10.5px] font-medium text-bad-300">{overdueCount} overdue</span>
+                  <AlertTriangle size={12} className="shrink-0 text-bad-600" />
+                  <span className="truncate text-micro font-medium text-bad-600">{overdueCount} overdue</span>
                 </button>
               )}
               {lowStockCount > 0 && (
                 <button onClick={() => navTo("todo")} className="flex flex-1 items-center gap-1.5 rounded-lg bg-warn-500/15 px-2.5 py-1.5 text-left">
-                  <AlertTriangle size={12} className="shrink-0 text-warn-400" />
-                  <span className="truncate text-[10.5px] font-medium text-warn-300">{lowStockCount} low stock</span>
+                  <AlertTriangle size={12} className="shrink-0 text-warn-700" />
+                  <span className="truncate text-micro font-medium text-warn-700">{lowStockCount} low stock</span>
                 </button>
               )}
             </div>
@@ -180,7 +180,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
                     className={`flex flex-col items-center gap-1 rounded-lg py-2 ${isActive ? "bg-white/[0.08]" : "hover:bg-white/[0.05]"}`}
                   >
                     <Icon size={16} className={isActive ? "text-orange-500" : "text-sidebarText"} strokeWidth={1.8} />
-                    <span className={`truncate text-[9px] font-medium ${isActive ? "text-white" : "text-sidebarHeading"}`}>{n.label}</span>
+                    <span className={`truncate text-micro font-medium ${isActive ? "text-white" : "text-sidebarHeading"}`}>{n.label}</span>
                   </button>
                 );
               })}
@@ -191,7 +191,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
             <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sidebarHeading" />
             <input
               type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search menu"
-              className="w-full rounded-lg border border-sidebarLine bg-white/[0.04] py-1.5 pl-7 pr-6 text-[11.5px] text-white placeholder:text-sidebarHeading focus:outline-none focus:ring-1 focus:ring-brand-500"
+              className="w-full rounded-lg border border-sidebarLine bg-white/[0.04] py-1.5 pl-7 pr-6 text-micro text-white placeholder:text-sidebarHeading focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
             {isSearching && (
               <button onClick={() => setSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-sidebarHeading hover:text-white">
@@ -202,7 +202,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
 
           <nav className="mt-1 flex-1 px-2.5">
             {visibleSections.length === 0 && (
-              <p className="px-2.5 pt-4 text-[11.5px] text-sidebarHeading">No menu items match "{search}".</p>
+              <p className="px-2.5 pt-4 text-micro text-sidebarHeading">No menu items match "{search}".</p>
             )}
             {visibleSections.map((sec) => {
               const isOpen = isSearching || openSections[sec.name];
@@ -213,7 +213,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
                     disabled={isSearching}
                     className="flex w-full items-center justify-between px-2.5 pb-1.5 pt-3 text-left"
                   >
-                    <span className="text-[9.5px] font-semibold uppercase tracking-wide text-sidebarHeading">{sec.name}</span>
+                    <span className="text-micro font-semibold uppercase tracking-wide text-sidebarHeading">{sec.name}</span>
                     {!isSearching && (
                       <ChevronDown size={12} className={`text-sidebarHeading transition-transform ${isOpen ? "rotate-180" : ""}`} />
                     )}
@@ -226,7 +226,7 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
                         <Icon size={15} className={isActive ? "text-orange-500" : "opacity-70"} strokeWidth={1.8} />
                         <span className="truncate">{n.label}</span>
                         {!!badge && (
-                          <span className="ml-auto rounded-pill bg-bad-500 px-1.5 py-[1px] font-mono text-[9px] font-semibold text-white">{badge}</span>
+                          <span className="ml-auto rounded-pill bg-bad-500 px-1.5 py-[1px] font-mono text-micro font-semibold text-white">{badge}</span>
                         )}
                       </button>
                     );
@@ -239,10 +239,10 @@ export function Sidebar({ open, onClose, active, onNav, settings, onSignOut, est
           <SalesSpark estimates={estimates} />
 
           <div className="mx-2.5 mt-3 flex items-center gap-2.5 border-t border-sidebarLine pt-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-500 font-mono text-[10px] font-semibold text-white">{initials}</div>
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-500 font-mono text-micro font-semibold text-white">{initials}</div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[11.5px] font-medium text-white">{settings.ownerName || "Owner"}</p>
-              <p className="text-[9.5px] text-sidebarHeading">Owner</p>
+              <p className="truncate text-micro font-medium text-white">{settings.ownerName || "Owner"}</p>
+              <p className="text-micro text-sidebarHeading">Owner</p>
             </div>
             <button onClick={onSignOut} title="Sign out" className="rounded-full p-1.5 text-sidebarText hover:bg-white/5 hover:text-white">
               <LogOut size={14} />

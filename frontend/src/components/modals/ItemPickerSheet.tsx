@@ -107,7 +107,7 @@ export function ItemPickerSheet({ items, customerName, usualItems, onTheEstimate
           <div className="flex gap-1.5 overflow-x-auto px-5 py-2.5 [scrollbar-width:none]">
             {categories.map((c) => (
               <button key={c} type="button" onClick={() => setCat(c)}
-                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold ${c === cat ? "border-transparent bg-brand-600 text-white" : "border-line bg-paper text-mute"}`}>{c}</button>
+                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold ${c === cat ? "border-transparent bg-brand-500 text-white" : "border-line bg-paper text-mute"}`}>{c}</button>
             ))}
           </div>
         )}
@@ -142,7 +142,7 @@ export function ItemPickerSheet({ items, customerName, usualItems, onTheEstimate
             return (
               <div key={it.id} onClick={() => toggle(it.id)}
                 className={`mb-1.5 flex cursor-pointer gap-2.5 rounded-xl border p-2.5 ${sel ? "border-brand-300 bg-brand-50" : "border-line bg-card"}`}>
-                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] ${sel ? "border-brand-600 bg-brand-600 text-white" : "border-line"}`}>
+                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] ${sel ? "border-brand-500 bg-brand-500 text-white" : "border-line"}`}>
                   {sel && <Check size={12} strokeWidth={3} />}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -175,7 +175,7 @@ export function ItemPickerSheet({ items, customerName, usualItems, onTheEstimate
         <div className="flex items-center gap-3 border-t border-line px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
           {ids.length > 0 && <button type="button" onClick={() => setPick({})} className="px-1 text-sm font-semibold text-mute">Clear</button>}
           <button type="button" disabled={!allValid} onClick={confirm}
-            className="flex-1 rounded-full bg-brand-600 py-3 text-sm font-semibold text-white disabled:opacity-40">
+            className="flex-1 rounded-full bg-brand-500 py-3 text-sm font-semibold text-white disabled:opacity-40">
             {ids.length === 0 ? "Select items to add" : `Add ${ids.length} item${ids.length > 1 ? "s" : ""} · ${fmtMoney(total, "")}`}
           </button>
         </div>

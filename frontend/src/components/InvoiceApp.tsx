@@ -457,12 +457,16 @@ export function InvoiceApp({ onSignOut }: { onSignOut: () => void }) {
     }
 
     if (type === "return") {
+      const returnDocId = payload?.doc?.id;
+      if (!returnDocId) return null;
       return <ReturnModal doc={payload?.doc} items={items} currency={settings.currency} onClose={closeModal}
-        onSave={(lines: { itemId: string; qty: number }[]) => saveReturn(payload?.doc?.id, lines)} />;
+        onSave={(lines: { itemId: string; qty: number }[]) => saveReturn(returnDocId, lines)} />;
     }
     if (type === "delivery") {
+      const deliveryDocId = payload?.doc?.id;
+      if (!deliveryDocId) return null;
       return <DeliveryModal doc={payload?.doc} items={items} onClose={closeModal}
-        onSave={(lines: { itemId: string; qty: number }[]) => saveDelivery(payload?.doc?.id, lines)} />;
+        onSave={(lines: { itemId: string; qty: number }[]) => saveDelivery(deliveryDocId, lines)} />;
     }
     return null;
   };

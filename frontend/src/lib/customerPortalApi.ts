@@ -5,6 +5,8 @@
  * and it only ever talks to the public /api/customer-portal/* routes.
  */
 
+import type { Loose } from "../types";
+
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 const TOKEN_KEY = "sbt_customer_portal_token";
 
@@ -26,7 +28,8 @@ class PortalApiError extends Error {
   }
 }
 
-async function request(path: string, options: RequestInit = {}) {
+/** `T` defaults to Loose: the portal screen (components/CustomerPortal.tsx) has not been typed yet, and will give each call its real answer type. */
+async function request<T = Loose>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
@@ -41,7 +44,7 @@ async function request(path: string, options: RequestInit = {}) {
     throw new PortalApiError("Can't reach the server. Check your connection and try again.", 0);
   }
 
-  let body: any = null;
+  let body: unknown = null;
   try {
     body = await res.json();
   } catch {
@@ -50,9 +53,9 @@ async function request(path: string, options: RequestInit = {}) {
 
   if (!res.ok) {
     if (res.status === 401) setToken(null);
-    throw new PortalApiError(body?.message || `Request failed (${res.status})`, res.status);
+    throw new PortalApiError(((body as { message?: string } | null)?.message) || `Request failed (${res.status})`, res.status);
   }
-  return body;
+  return body as T;
 }
 
 export const customerPortalApi = {

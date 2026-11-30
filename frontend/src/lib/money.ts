@@ -3,6 +3,7 @@
  * ("₹1,950"), paise only appear when they exist ("₹62.5", "₹1,234.56"),
  * and big totals can be read at a glance ("₹1.2 L").
  */
+import type { ItemLike } from "../types";
 const r2 = (n: number | string) => Math.round((Number(n) || 0) * 100) / 100;
 
 export function inr(n: number | string, currency = "₹"): string {
@@ -68,7 +69,7 @@ export function daysBetween(from: string | Date, to: string | Date): number {
 }
 
 /** "bag" → "bags", but "kg", "ft", "pc" stay as they are. Used for lines like "PPC cement, 5 bags". */
-export function unitLabel(item: any, qty: number): string {
+export function unitLabel(item: ItemLike, qty: number): string {
   const unit: string = item?.trackingMode === "weight" ? "kg" : (item?.unit || "pc");
   if (qty === 1) return unit;
   if (/^(kg|ft|mm|cm|m|g|l|pc|pcs|ton)$/i.test(unit)) return unit;

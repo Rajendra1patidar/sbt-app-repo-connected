@@ -6,20 +6,25 @@
  * candidate matches a name equally well, all of them are returned so the UI
  * can ask "which one?" instead of silently picking one. */
 
-export interface MatchCandidate { entity: any; score: number }
+import type { Customer, Estimate, Item, Vendor } from "../types";
+
+export interface MatchCandidate<T = unknown> { entity: T; score: number }
+
+/** The store data the parser matches names against. */
+export interface CaptureContext { items: Item[]; customers: Customer[]; vendors: Vendor[]; estimates?: Estimate[] }
 
 export type CaptureAction =
-  | { kind: "sale"; item: any; customer: any; qty: number; amount?: number; rate?: number; discountAmount?: number; labourCost?: number; freightCost?: number; contractorName?: string; itemCandidates: MatchCandidate[]; customerCandidates: MatchCandidate[]; priceWarning?: string; source?: "ai" }
-  | { kind: "sale_needs_review"; itemName: string; customerName: string; qty: number; amount?: number; rate?: number; discountAmount?: number; labourCost?: number; freightCost?: number; contractorName?: string; item: any; customer: any; source?: "ai" }
-  | { kind: "purchase"; item: any; vendor: any; qty: number; rate?: number; itemCandidates: MatchCandidate[]; vendorCandidates: MatchCandidate[]; priceWarning?: string; source?: "ai" }
-  | { kind: "purchase_needs_review"; itemName: string; vendorName: string; qty: number; rate?: number; item: any; vendor: any; source?: "ai" }
-  | { kind: "payment"; customer: any; amount: number; customerCandidates: MatchCandidate[]; source?: "ai" }
+  | { kind: "sale"; item: Item; customer: Customer; qty: number; amount?: number; rate?: number; discountAmount?: number; labourCost?: number; freightCost?: number; contractorName?: string; itemCandidates: MatchCandidate<Item>[]; customerCandidates: MatchCandidate<Customer>[]; priceWarning?: string; source?: "ai" }
+  | { kind: "sale_needs_review"; itemName: string; customerName: string; qty: number; amount?: number; rate?: number; discountAmount?: number; labourCost?: number; freightCost?: number; contractorName?: string; item: Item | null; customer: Customer | null; source?: "ai" }
+  | { kind: "purchase"; item: Item; vendor: Vendor; qty: number; rate?: number; itemCandidates: MatchCandidate<Item>[]; vendorCandidates: MatchCandidate<Vendor>[]; priceWarning?: string; source?: "ai" }
+  | { kind: "purchase_needs_review"; itemName: string; vendorName: string; qty: number; rate?: number; item: Item | null; vendor: Vendor | null; source?: "ai" }
+  | { kind: "payment"; customer: Customer; amount: number; customerCandidates: MatchCandidate<Customer>[]; source?: "ai" }
   | { kind: "payment_needs_review"; customerName: string; amount: number; source?: "ai" }
-  | { kind: "return"; doc: any; item: any; qty: number; customer: any; docCandidates: MatchCandidate[]; itemCandidates: MatchCandidate[] }
-  | { kind: "return_needs_review"; itemName: string; customerName: string; qty: number; item: any; customer: any; doc: any }
+  | { kind: "return"; doc: Estimate; item: Item; qty: number; customer: Customer; docCandidates: MatchCandidate<Estimate>[]; itemCandidates: MatchCandidate<Item>[] }
+  | { kind: "return_needs_review"; itemName: string; customerName: string; qty: number; item: Item | null; customer: Customer | null; doc: Estimate | null }
   | { kind: "expense"; category: string; amount: number; vendor?: string; source?: "ai" }
-  | { kind: "new_estimate"; customer: any }
-  | { kind: "add_customer"; name: string; location?: string; existing?: any }
+  | { kind: "new_estimate"; customer: Customer | null }
+  | { kind: "add_customer"; name: string; location?: string; existing?: Customer | null }
   | { kind: "unknown"; text: string };
 
 const numFromMoney = (s?: string) => (s ? Number(s.replace(/[₹,\s]/g, "")) : undefined);
@@ -28,7 +33,7 @@ const numFromMoney = (s?: string) => (s ? Number(s.replace(/[₹,\s]/g, "")) : u
  *  alone (e.g. "kamdhenu saria") or the category alone (e.g. "sold 10 saria
  *  to Ashish") can find the item even when that word isn't part of the
  *  item's own name field. */
-const itemLabel = (i: any) => [i.name, i.brand, i.category].filter(Boolean).join(" ");
+const itemLabel = (i: Item) => [i.name, i.brand, i.category].filter(Boolean).join(" ");
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -51,16 +56,16 @@ function includesToken(haystack: string, needle: string): boolean {
  *  already in doc.returns for that item. Used to resolve a capture-bar
  *  "returned X <item> from <customer>" line without the person having to
  *  open the specific estimate manually. */
-function returnableEstimates(customer: any, item: any, estimates: any[]): MatchCandidate[] {
+function returnableEstimates(customer: Customer | null, item: Item | null, estimates: Estimate[]): MatchCandidate<Estimate>[] {
   if (!customer || !item || !estimates?.length) return [];
-  const matches: { doc: any; returnableQty: number }[] = [];
+  const matches: { doc: Estimate; returnableQty: number }[] = [];
   for (const doc of estimates) {
     if (doc.customerId !== customer.id) continue;
-    const line = (doc.lines || []).find((l: any) => l.itemId === item.id);
+    const line = (doc.lines || []).find((l) => l.itemId === item.id);
     if (!line) continue;
     const alreadyReturned = (doc.returns || [])
-      .filter((r: any) => r.itemId === item.id)
-      .reduce((s: number, r: any) => s + Number(r.qty || 0), 0);
+      .filter((r) => r.itemId === item.id)
+      .reduce((s, r) => s + Number(r.qty || 0), 0);
     const returnableQty = Number(line.qty || 0) - alreadyReturned;
     if (returnableQty > 0) matches.push({ doc, returnableQty });
   }
@@ -100,8 +105,8 @@ export interface AiCaptureResult {
  *  parser produces, so the capture bar's preview/confirm/undo UI doesn't
  *  need to know or care which path produced it. A missing/unmatched id
  *  falls back to the same "_needs_review" flow as a regex miss. */
-export function actionFromAiResult(result: AiCaptureResult | null | undefined, ctx: { items: any[]; customers: any[]; vendors: any[]; estimates?: any[] }): CaptureAction {
-  const findById = (id: string | null | undefined, pool: any[]) => (id ? pool.find((x) => x.id === id) ?? null : null);
+export function actionFromAiResult(result: AiCaptureResult | null | undefined, ctx: CaptureContext): CaptureAction {
+  const findById = <T extends { id: string }>(id: string | null | undefined, pool: T[]): T | null => (id ? pool.find((x) => x.id === id) ?? null : null);
   if (!result || result.kind === "unknown") return { kind: "unknown", text: "" };
 
   if (result.kind === "sale") {
@@ -168,10 +173,10 @@ export function actionFromAiResult(result: AiCaptureResult | null | undefined, c
 /** All candidates whose score is within 1 point of the best score, sorted best-first.
  *  A single exact-name match (score 3) is never treated as ambiguous, even if
  *  something else partially matches too — an exact match should just win. */
-function bestMatches(name: string, pool: any[], keyFn: (x: any) => string): MatchCandidate[] {
+function bestMatches<T>(name: string, pool: T[], keyFn: (x: T) => string): MatchCandidate<T>[] {
   const q = name.trim().toLowerCase();
   if (!q) return [];
-  const scored: MatchCandidate[] = [];
+  const scored: MatchCandidate<T>[] = [];
   for (const entity of pool) {
     const label = keyFn(entity).toLowerCase();
     if (!label) continue;
@@ -188,11 +193,11 @@ function bestMatches(name: string, pool: any[], keyFn: (x: any) => string): Matc
   return scored.filter((s) => s.score >= top - 1).slice(0, 6);
 }
 
-function bestMatch(name: string, pool: any[], keyFn: (x: any) => string): any {
+function bestMatch<T>(name: string, pool: T[], keyFn: (x: T) => string): T | null {
   return bestMatches(name, pool, keyFn)[0]?.entity ?? null;
 }
 
-export function parseCapture(raw: string, ctx: { items: any[]; customers: any[]; vendors: any[]; estimates?: any[] }): CaptureAction {
+export function parseCapture(raw: string, ctx: CaptureContext): CaptureAction {
   const text = raw.trim();
   if (!text) return { kind: "unknown", text };
 
@@ -318,10 +323,10 @@ const wordsOf = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/i).filter(Boole
 
 /** Words appearing anywhere in an entity's name — used to spot a mention of
  *  that entity in free text regardless of word order or exact phrasing. */
-function findMentions(text: string, pool: any[], keyFn: (x: any) => string): { candidates: MatchCandidate[]; claimedWords: string[] } {
+function findMentions<T>(text: string, pool: T[], keyFn: (x: T) => string): { candidates: MatchCandidate<T>[]; claimedWords: string[] } {
   const textWords = new Set(wordsOf(text));
   const lower = text.toLowerCase();
-  const scored: (MatchCandidate & { matchedWords: string[] })[] = [];
+  const scored: (MatchCandidate<T> & { matchedWords: string[] })[] = [];
   for (const entity of pool) {
     const label = keyFn(entity);
     if (!label) continue;
@@ -417,7 +422,7 @@ const RETURN_VERB = /\breturn(?:ed)?\b/i;
  *  "the item" and "the party" from arbitrary phrasing, this scans the raw
  *  text for known item/customer/vendor names directly (see findMentions),
  *  which is far more robust once real records exist to match against. */
-function parseLoose(text: string, ctx: { items: any[]; customers: any[]; vendors: any[]; estimates?: any[] }): CaptureAction | null {
+function parseLoose(text: string, ctx: CaptureContext): CaptureAction | null {
   const isPayment = PAYMENT_HINTS.test(text);
   const isReturn = !isPayment && RETURN_VERB.test(text);
   const isPurchase = !isPayment && !isReturn && (PURCHASE_VERBS.test(text) || (RECEIVED_VERB.test(text) && /\bfrom\b/i.test(text)));

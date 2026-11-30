@@ -4,6 +4,7 @@
  * pairs, then fuzzy-matches each name against the existing item list so the
  * Stock Take screen can show a reviewable diff before anything is saved.
  */
+import type { Item } from "../types";
 
 export interface StockTakeLine {
   raw: string;
@@ -12,8 +13,8 @@ export interface StockTakeLine {
 }
 
 export interface StockTakeMatch extends StockTakeLine {
-  item: any | null; // best-guess match, or null if nothing scored
-  candidates: any[]; // up to 5 alternates, for a manual picker
+  item: Item | null; // best-guess match, or null if nothing scored
+  candidates: Item[]; // up to 5 alternates, for a manual picker
 }
 
 /** Strips leading numbering ("3.", "12)") and trailing punctuation noise. */
@@ -121,7 +122,7 @@ function scoreMatch(queryTokens: string[], itemTokens: string[]): number {
   return shared / Math.max(queryTokens.length, itemTokens.length);
 }
 
-export function matchStockTakeLines(lines: StockTakeLine[], items: any[]): StockTakeMatch[] {
+export function matchStockTakeLines(lines: StockTakeLine[], items: Item[]): StockTakeMatch[] {
   const activeItems = items.filter((it) => !it.deleted);
   const withTokens = activeItems.map((it) => ({ item: it, tokens: tokenize(it.name || "") }));
 

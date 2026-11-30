@@ -39,23 +39,55 @@
  *   flushOfflineQueue();                          // called automatically on reconnect + app load
  */
 
+import type { Customer, CustomerInput, DocumentBody, DocumentInput, Estimate, Id, Payment, PaymentInput, ReturnLineInput, StockLineInput, MoneyInput } from "../types";
 import { currentAccountId } from "./account";
+import { errorMessage, errorStatus } from "./errors";
 import { kvDelete, kvGet, kvUpdate, importLegacy, removeLegacy, forceLocalStorage, warmUpLocalDb, type KvKey } from "./localDb";
 
-export type OfflineActionType = "challan" | "stockTake" | "payment" | "estimate" | "customer" | "estimateEdit" | "estimateReturn";
+/** What each kind of queued action carries, i.e. everything needed to send it later. */
+export interface OfflinePayloads {
+  challan: DocumentInput;
+  stockTake: { lines: StockLineInput[]; reason?: string; godownId?: Id };
+  payment: PaymentInput;
+  /** `tempId` stands in for the customer's id until the server gives the real one. */
+  customer: { payload: CustomerInput; tempId: string };
+  /** A new estimate. `placeholderId` is its temporary id; `partialAmountPaid` is money taken up front, sent as a payment after. */
+  estimate: { payload: DocumentBody; idempotencyKey: string; placeholderId: string; partialAmountPaid?: MoneyInput; customerId?: Id; date?: string };
+  estimateEdit: { id: Id; payload: DocumentBody };
+  estimateReturn: { docId: Id; lines: ReturnLineInput[]; date?: string };
+}
 
-export interface OfflineAction {
+export type OfflineActionType = keyof OfflinePayloads;
+
+/** The on-screen stand-in record kept for the kinds of action that create something. */
+export interface OfflinePlaceholders {
+  customer: Customer;
+  estimate: Estimate;
+  payment: Payment;
+}
+/** The stand-in record kept with a queued action of kind K (none for the kinds that create nothing). */
+export type PlaceholderFor<K extends OfflineActionType> = K extends keyof OfflinePlaceholders ? OfflinePlaceholders[K] : undefined;
+
+interface ActionBase {
   id: string;
-  type: OfflineActionType;
-  payload: any;
   createdAt: string;
   /** Account that created it — only that account's login will sync it. */
   accountId?: string;
-  /** The on-screen stand-in record, so it can be re-shown after a refresh. */
-  placeholder?: any;
   /** Times a flush hit a (non-connectivity) server error for this action. */
   attempts?: number;
 }
+
+/** A queued action of kind K (every kind when K is left out). Check `.type` to narrow `.payload`. */
+export type QueuedAction<K extends OfflineActionType = OfflineActionType> = {
+  [P in K]: ActionBase & {
+    type: P;
+    payload: OfflinePayloads[P];
+    /** The on-screen stand-in record, so it can be re-shown after a refresh. */
+    placeholder?: PlaceholderFor<P>;
+  };
+}[K];
+
+export type OfflineAction = QueuedAction;
 
 export interface FailedAction {
   action: OfflineAction;
@@ -233,15 +265,20 @@ function announce() {
   try { channel?.postMessage(1); } catch { /* ignore */ }
 }
 
-type MemKey = "queue" | "failed" | "idRemap";
-
-function setMem(key: MemKey, value: any) {
-  if (key === "queue") { queueMem = value; notify(); }
-  else if (key === "failed") { failedMem = value; notifyFailed(); }
-  else remapMem = value;
+interface MemValues {
+  queue: OfflineAction[];
+  failed: FailedAction[];
+  idRemap: Record<string, string>;
 }
-function getMem(key: MemKey): any {
-  return key === "queue" ? queueMem : key === "failed" ? failedMem : remapMem;
+type MemKey = keyof MemValues;
+
+function setMem<K extends MemKey>(key: K, value: MemValues[K]) {
+  if (key === "queue") { queueMem = value as OfflineAction[]; notify(); }
+  else if (key === "failed") { failedMem = value as FailedAction[]; notifyFailed(); }
+  else remapMem = value as Record<string, string>;
+}
+function getMem<K extends MemKey>(key: K): MemValues[K] {
+  return (key === "queue" ? queueMem : key === "failed" ? failedMem : remapMem) as MemValues[K];
 }
 
 /**
@@ -251,14 +288,14 @@ function getMem(key: MemKey): any {
  * the write has COMMITTED; rejects if it could not be written (the memory copy is then put back to
  * what storage holds).
  */
-async function commit<T>(key: MemKey, transform: (cur: T) => T, fallback: T): Promise<T> {
+async function commit<K extends MemKey>(key: K, transform: (cur: MemValues[K]) => MemValues[K], fallback: MemValues[K]): Promise<MemValues[K]> {
   setMem(key, transform(getMem(key)));
   pending++;
   let ok = false;
-  let committed: T = fallback;
+  let committed: MemValues[K] = fallback;
   try {
-    const text = await kvUpdate(key, (cur) => JSON.stringify(transform(parse<T>(cur, fallback))), { durable: true });
-    committed = parse<T>(text, fallback);
+    const text = await kvUpdate(key, (cur) => JSON.stringify(transform(parse<MemValues[K]>(cur, fallback))), { durable: true });
+    committed = parse<MemValues[K]>(text, fallback);
     ok = true;
     return committed;
   } finally {
@@ -282,25 +319,29 @@ async function commit<T>(key: MemKey, transform: (cur: T) => T, fallback: T): Pr
  * Resolves with the queued action once it is SAFELY STORED, or null if it could NOT be saved
  * (device storage full or unavailable). Callers must check: null means the work is not stored.
  */
-export async function enqueueOfflineAction(type: OfflineActionType, payload: any, placeholder?: any): Promise<OfflineAction | null> {
-  const action: OfflineAction = {
-    id: (crypto as any).randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+export async function enqueueOfflineAction<K extends OfflineActionType>(
+  type: K,
+  payload: OfflinePayloads[K],
+  placeholder?: PlaceholderFor<K>
+): Promise<OfflineAction | null> {
+  const action = {
+    id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     type,
     payload,
     createdAt: new Date().toISOString(),
     accountId: currentAccountId(),
     placeholder,
-  };
+  } as OfflineAction;
   const add = (cur: OfflineAction[]) => (cur.some((a) => a.id === action.id) ? cur : [...cur, action]);
   await whenReady();
   try {
-    await commit<OfflineAction[]>("queue", add, []);
+    await commit("queue", add, []);
   } catch {
     // The offline data snapshot is rebuildable and shares the device's storage quota — sacrifice
     // it before sacrificing the user's unsynced work.
     try {
       await kvDelete("dataCache");
-      await commit<OfflineAction[]>("queue", add, []);
+      await commit("queue", add, []);
     } catch {
       return null;
     }
@@ -310,15 +351,15 @@ export async function enqueueOfflineAction(type: OfflineActionType, payload: any
 
 /** Fire-and-forget writes for edits the screen doesn't wait on. A failed write puts memory back. */
 function background(p: Promise<unknown>) {
-  p.catch((err) => console.warn("offlineQueue: could not save a change:", err?.message || err));
+  p.catch((err) => console.warn("offlineQueue: could not save a change:", errorMessage(err) || err));
 }
 
 async function removeFromQueue(id: string): Promise<void> {
-  await commit<OfflineAction[]>("queue", (cur) => cur.filter((a) => a.id !== id), []);
+  await commit("queue", (cur) => cur.filter((a) => a.id !== id), []);
 }
 
 function setAttempts(id: string, attempts: number): Promise<unknown> {
-  return commit<OfflineAction[]>("queue", (cur) => cur.map((a) => (a.id === id ? { ...a, attempts } : a)), []);
+  return commit("queue", (cur) => cur.map((a) => (a.id === id ? { ...a, attempts } : a)), []);
 }
 
 // ---- Failed list: actions the server genuinely rejected ----
@@ -339,13 +380,13 @@ export function subscribeOfflineFailed(listener: (list: FailedAction[]) => void)
 }
 
 /** Adds (or refreshes) the entry for a rejected action. Safe to repeat: one entry per action. */
-function addFailed(action: OfflineAction, err: any): Promise<unknown> {
-  const entry: FailedAction = { action, message: err?.message || "The server rejected this change.", status: err?.status, failedAt: new Date().toISOString() };
-  return commit<FailedAction[]>("failed", (cur) => [...cur.filter((f) => f.action.id !== action.id), entry].slice(-MAX_FAILED), []);
+function addFailed(action: OfflineAction, err: unknown): Promise<unknown> {
+  const entry: FailedAction = { action, message: errorMessage(err) || "The server rejected this change.", status: errorStatus(err), failedAt: new Date().toISOString() };
+  return commit("failed", (cur) => [...cur.filter((f) => f.action.id !== action.id), entry].slice(-MAX_FAILED), []);
 }
 
 export function discardFailedAction(id: string) {
-  background(commit<FailedAction[]>("failed", (cur) => cur.filter((f) => f.action.id !== id), []));
+  background(commit("failed", (cur) => cur.filter((f) => f.action.id !== id), []));
 }
 
 /** Puts a failed action back at the end of the queue. `overwrite` (edits only) drops the "changed elsewhere" check. */
@@ -361,8 +402,8 @@ export async function retryFailedAction(id: string, opts?: { overwrite?: boolean
   try {
     // Back in the queue first, then off the failed list: a crash in between leaves it in both
     // (it retries, and the failed list still shows it) rather than in neither.
-    await commit<OfflineAction[]>("queue", (cur) => (cur.some((a) => a.id === action.id) ? cur : [...cur, action]), []);
-    await commit<FailedAction[]>("failed", (cur) => cur.filter((f) => f.action.id !== id), []);
+    await commit("queue", (cur) => (cur.some((a) => a.id === action.id) ? cur : [...cur, action]), []);
+    await commit("failed", (cur) => cur.filter((f) => f.action.id !== id), []);
   } catch {
     return false;
   }
@@ -370,12 +411,29 @@ export async function retryFailedAction(id: string, opts?: { overwrite?: boolean
 }
 
 // ---- Queue editing helpers ----
-export function findQueuedAction(pred: (a: OfflineAction) => boolean): OfflineAction | undefined {
-  return readQueue().find(pred);
+/**
+ * The first queued action `pred` accepts. Name the kind first and its payload comes back typed for
+ * that kind: `findQueuedAction("estimate", (a) => a.payload.placeholderId === id)`.
+ */
+export function findQueuedAction<K extends OfflineActionType>(type: K, pred: (a: QueuedAction<K>) => boolean): QueuedAction<K> | undefined;
+export function findQueuedAction(pred: (a: OfflineAction) => boolean): OfflineAction | undefined;
+export function findQueuedAction(
+  first: OfflineActionType | ((a: OfflineAction) => boolean),
+  pred?: (a: never) => boolean
+): OfflineAction | undefined {
+  if (typeof first === "function") return readQueue().find(first);
+  return readQueue().find((a) => a.type === first && !!pred && pred(a as never));
 }
 
-export function updateQueuedAction(id: string, patch: Partial<OfflineAction>) {
-  background(commit<OfflineAction[]>("queue", (cur) => cur.map((a) => (a.id === id ? { ...a, ...patch } : a)), []));
+/**
+ * Changes the payload (and/or stand-in record) of a queued action; it keeps its place in the queue.
+ * Name the kind to get the patch checked: `updateQueuedAction<"estimate">(id, { payload })`.
+ */
+export function updateQueuedAction<K extends OfflineActionType = OfflineActionType>(
+  id: string,
+  patch: { payload?: OfflinePayloads[K]; placeholder?: PlaceholderFor<K> }
+) {
+  background(commit("queue", (cur) => cur.map((a) => (a.id === id ? ({ ...a, ...patch } as OfflineAction) : a)), []));
 }
 
 // What each action needs to exist first (refs) and what temp id it creates (provides).
@@ -432,7 +490,7 @@ export function cancelQueuedAction(id: string): string[] {
     const gone = cascadeIds(mine, id);
     return cur.filter((a) => !gone.has(a.id));
   };
-  background(commit<OfflineAction[]>("queue", remove, []));
+  background(commit("queue", remove, []));
   return [...ids];
 }
 
@@ -457,9 +515,9 @@ const MAX_SERVER_ERROR_ATTEMPTS = 5;
 export async function setOfflineIdRemap(tempId: string, realId: string): Promise<void> {
   try {
     await whenReady();
-    await commit<Record<string, string>>("idRemap", (cur) => ({ ...cur, [tempId]: realId }), {});
-  } catch (err: any) {
-    console.warn("offlineQueue: could not save an id mapping:", err?.message || err);
+    await commit("idRemap", (cur) => ({ ...cur, [tempId]: realId }), {});
+  } catch (err) {
+    console.warn("offlineQueue: could not save an id mapping:", errorMessage(err) || err);
   }
 }
 
@@ -483,12 +541,12 @@ export function isUnresolvedOfflineId(id: string | undefined | null): boolean {
   return !remapMem[id];
 }
 
-type Handler = (payload: any) => Promise<void>;
-const handlers: Partial<Record<OfflineActionType, Handler>> = {};
+type Handler<K extends OfflineActionType> = (payload: OfflinePayloads[K]) => Promise<void>;
+const handlers: { [K in OfflineActionType]?: Handler<K> } = {};
 
 /** Called once at store setup — tells the queue how to actually replay each action type. */
-export function registerOfflineHandler(type: OfflineActionType, handler: Handler) {
-  handlers[type] = handler;
+export function registerOfflineHandler<K extends OfflineActionType>(type: K, handler: Handler<K>) {
+  (handlers as Record<OfflineActionType, Handler<OfflineActionType> | undefined>)[type] = handler as Handler<OfflineActionType>;
 }
 
 let flushing = false;
@@ -499,7 +557,7 @@ let flushing = false;
  * send the same queued payment. Where the browser has no Web Locks, it just runs.
  */
 async function whileNoOtherTabFlushing(work: () => Promise<void>): Promise<void> {
-  const locks = typeof navigator !== "undefined" ? (navigator as any).locks : null;
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (!locks || typeof locks.request !== "function") return work();
   let started = false;
   try {
@@ -527,7 +585,7 @@ async function whileNoOtherTabFlushing(work: () => Promise<void>): Promise<void>
  * for what actually calls this (on reconnect + app load) and refreshes the
  * app's data afterward.
  */
-export async function flushOfflineQueue(onProgress?: (result: { action: OfflineAction; ok: boolean; error?: any }) => void) {
+export async function flushOfflineQueue(onProgress?: (result: { action: OfflineAction; ok: boolean; error?: unknown }) => void) {
   if (flushing) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   if (!currentAccountId()) return; // signed out (or login expired) — nothing can sync until they sign back in
@@ -539,13 +597,13 @@ export async function flushOfflineQueue(onProgress?: (result: { action: OfflineA
       try { if (pending === 0) await refresh(); } catch { /* use what we have */ }
       for (const action of readQueue()) {
         if (!readQueue().some((a) => a.id === action.id)) continue; // removed meanwhile (cancelled, or sent by another tab)
-        const handler = handlers[action.type];
+        const handler = handlers[action.type] as Handler<OfflineActionType> | undefined;
         if (!handler) continue; // handler not registered yet (e.g. store still initializing) — try again next flush
         try {
           await handler(action.payload);
-        } catch (err: any) {
-          const status = err?.status;
-          if (RETRY_LATER.has(status)) {
+        } catch (err) {
+          const status = errorStatus(err);
+          if (status !== undefined && RETRY_LATER.has(status)) {
             break; // not a rejection — keep this and everything after it queued, in order
           }
           if (typeof status === "number" && status >= 500) {
@@ -572,8 +630,8 @@ export async function flushOfflineQueue(onProgress?: (result: { action: OfflineA
         // that write fails it must not be mistaken for the server rejecting the action.
         try {
           await removeFromQueue(action.id);
-        } catch (err: any) {
-          console.warn("offlineQueue: sent, but could not remove it from the queue:", err?.message || err);
+        } catch (err) {
+          console.warn("offlineQueue: sent, but could not remove it from the queue:", errorMessage(err) || err);
           break; // stop here rather than carry on with a queue that may still list what was just sent
         }
         onProgress?.({ action, ok: true });

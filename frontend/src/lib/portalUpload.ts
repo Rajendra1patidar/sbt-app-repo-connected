@@ -40,7 +40,7 @@ export async function uploadPortalFile(file: File, onProgress?: (pct: number) =>
     xhr.open("POST", uploadUrl);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
     xhr.onload = () => {
-      let res: any = {};
+      let res: { secure_url?: string; error?: { message?: string } } = {};
       try { res = JSON.parse(xhr.responseText); } catch { /* not json */ }
       if (xhr.status >= 200 && xhr.status < 300 && res.secure_url) resolve(res.secure_url);
       else reject(new Error(res?.error?.message || `Upload failed (${xhr.status})`));

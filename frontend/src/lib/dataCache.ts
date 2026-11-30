@@ -18,22 +18,44 @@
  * Because IndexedDB is asynchronous, saving and loading return promises.
  */
 
+import type { Challan, Contractor, Customer, Estimate, Expense, Godown, Item, LabourSession, Payment, Purchase, ScoreRule, Settings, UserRole, Vendor } from "../types";
 import { currentAccountId } from "./account";
 import { kvGet, kvSet, importLegacy, warmUpLocalDb } from "./localDb";
 
 // Keep this to the data views actually render when offline — leaving out
 // reorderSuggestions/notifications/deadStock (derived, cheap to regenerate,
 // and not worth the extra bytes in an already-large blob).
+/** The parts of the app's data that are kept for offline use. */
+export interface CachedData {
+  settings: Settings;
+  customers: Customer[];
+  items: Item[];
+  orders: Purchase[];
+  estimates: Estimate[];
+  challans: Challan[];
+  expenses: Expense[];
+  payments: Payment[];
+  labourSessions: LabourSession[];
+  labourWorkers: string[];
+  contractors: Contractor[];
+  scoreRules: ScoreRule[];
+  vendors: Vendor[];
+  purchases: Purchase[];
+  godowns: Godown[];
+  role: UserRole;
+}
+
 const CACHED_FIELDS = [
   "settings", "customers", "items", "orders", "estimates", "challans",
   "expenses", "payments", "labourSessions", "labourWorkers", "contractors", "scoreRules",
   "vendors", "purchases", "godowns", "role",
-] as const;
+] as const satisfies readonly (keyof CachedData)[];
 
 export interface DataCacheSnapshot {
   savedAt: string;
   accountId?: string;
-  data: Record<string, any>;
+  /** Whatever was saved. A copy from an older version may be missing a field, so every one is optional. */
+  data: Partial<CachedData>;
 }
 
 // Signed in already (the usual start): open the database now, so by the time the first load asks
@@ -63,14 +85,13 @@ function ensureImported() {
 // front of it. Operations run in the order they were queued (lib/localDb.ts), so a save that was
 // asked for before sign-out is finished BEFORE sign-out's cleanup runs and can't bring the copy back.
 
-export function saveDataCache(state: Record<string, any>): Promise<void> {
+export function saveDataCache(state: CachedData): Promise<void> {
   try {
     // Never save a copy that belongs to nobody: if the person signed out while this load was still
     // running, there is no account to tag it with, and an untagged copy would be shown to the next login.
     const accountId = currentAccountId();
     if (!accountId) return Promise.resolve();
-    const data: Record<string, any> = {};
-    for (const key of CACHED_FIELDS) data[key] = state[key];
+    const data = Object.fromEntries(CACHED_FIELDS.map((key) => [key, state[key]])) as Partial<CachedData>;
     const snapshot: DataCacheSnapshot = { savedAt: new Date().toISOString(), accountId, data };
     const text = JSON.stringify(snapshot);
     void ensureImported(); // queued ahead of the write below (the first time only)

@@ -1,4 +1,6 @@
 import { api } from "./api";
+import { errorMessage } from "./errors";
+import { customerPayload } from "./customerPayload";
 import { useAppStore, announcePortalAccess } from "../store/useAppStore";
 import { flushOfflineQueue, registerOfflineHandler, resolveOfflineId, isUnresolvedOfflineId, setOfflineIdRemap } from "./offlineQueue";
 
@@ -26,12 +28,12 @@ registerOfflineHandler("stockTake", async (payload) => {
 // saveCustomer/quickAddCustomer's offline branches in useAppStore.ts. Synced
 // first, ahead of anything that references it, since the queue always
 // replays in creation order.
-registerOfflineHandler("customer", async (queued: any) => {
+registerOfflineHandler("customer", async (queued) => {
   const { payload, tempId } = queued;
-  const doc = await api.customers.create(payload);
+  const doc = await api.customers.create(customerPayload(payload));
   await setOfflineIdRemap(tempId, doc.id);
   useAppStore.setState((state) => ({
-    customers: [doc, ...state.customers.filter((c: any) => c.id !== tempId)],
+    customers: [doc, ...state.customers.filter((c) => c.id !== tempId)],
   }));
 });
 
@@ -41,6 +43,7 @@ registerOfflineHandler("payment", async (payload) => {
   }
   await api.payments.create({
     ...payload,
+    amount: Number(payload.amount),
     customerId: resolveOfflineId(payload.customerId),
     invoiceId: resolveOfflineId(payload.invoiceId),
   });
@@ -53,7 +56,7 @@ registerOfflineHandler("payment", async (payload) => {
 // queued payload at save time; see saveDocument's offline branch in
 // useAppStore.ts for what gets queued and why edits (not just new
 // estimates) are deliberately excluded from this path.
-registerOfflineHandler("estimate", async (queued: any) => {
+registerOfflineHandler("estimate", async (queued) => {
   const { payload, idempotencyKey, placeholderId, partialAmountPaid, date } = queued;
   if (isUnresolvedOfflineId(payload.customerId)) {
     throw new UnresolvedDependencyError("This estimate's customer hasn't synced yet.");
@@ -66,7 +69,7 @@ registerOfflineHandler("estimate", async (queued: any) => {
   // the real document, same as a customer's temp id.
   await setOfflineIdRemap(placeholderId, doc.id);
   useAppStore.setState((state) => ({
-    estimates: [doc, ...state.estimates.filter((e: any) => e.id !== placeholderId)],
+    estimates: [doc, ...state.estimates.filter((e) => e.id !== placeholderId)],
   }));
   // The Booking Portal PIN only comes back once, at creation — don't let a
   // background sync swallow it.
@@ -79,7 +82,7 @@ registerOfflineHandler("estimate", async (queued: any) => {
       });
       useAppStore.setState((state) => ({
         payments: [payment, ...state.payments],
-        estimates: invoice ? state.estimates.map((e: any) => (e.id === invoice.id ? invoice : e)) : state.estimates,
+        estimates: invoice ? state.estimates.map((e) => (e.id === invoice.id ? invoice : e)) : state.estimates,
       }));
     } catch {
       // Same "best-effort" partial-payment handling as the online path —
@@ -93,7 +96,7 @@ registerOfflineHandler("estimate", async (queued: any) => {
 // version the person was looking at — if someone changed the estimate
 // elsewhere meanwhile, the server answers 409 and the edit lands in the
 // "needs attention" list instead of silently overwriting that change.
-registerOfflineHandler("estimateEdit", async (queued: any) => {
+registerOfflineHandler("estimateEdit", async (queued) => {
   const { id, payload } = queued;
   if (isUnresolvedOfflineId(id)) {
     throw new UnresolvedDependencyError("This edit's estimate hasn't synced yet.");
@@ -102,14 +105,14 @@ registerOfflineHandler("estimateEdit", async (queued: any) => {
   const finalPayload = { ...payload, customerId: resolveOfflineId(payload.customerId) };
   const { doc, portalAccess } = await api.documents("estimate").update(realId, finalPayload);
   useAppStore.setState((state) => ({
-    estimates: state.estimates.map((e: any) => (e.id === id || e.id === realId ? doc : e)),
+    estimates: state.estimates.map((e) => (e.id === id || e.id === realId ? doc : e)),
   }));
   if (portalAccess?.pin) announcePortalAccess(useAppStore.getState, doc, portalAccess);
 });
 
 // Items returned offline. The return date is the day it was actually
 // recorded (not the sync day), passed explicitly to the server.
-registerOfflineHandler("estimateReturn", async (queued: any) => {
+registerOfflineHandler("estimateReturn", async (queued) => {
   const { docId, lines, date } = queued;
   if (isUnresolvedOfflineId(docId)) {
     throw new UnresolvedDependencyError("This return's estimate hasn't synced yet.");
@@ -117,7 +120,7 @@ registerOfflineHandler("estimateReturn", async (queued: any) => {
   const realId = resolveOfflineId(docId)!;
   const { doc, payment, items } = await api.documents("estimate").addReturn(realId, lines, date);
   useAppStore.setState((state) => ({
-    estimates: state.estimates.map((e: any) => (e.id === docId || e.id === realId ? doc : e)),
+    estimates: state.estimates.map((e) => (e.id === docId || e.id === realId ? doc : e)),
     items: items || state.items,
     payments: payment ? [payment, ...state.payments] : state.payments,
   }));
@@ -159,7 +162,7 @@ export function triggerOfflineSync() {
       const label = TYPE_LABELS[action.type] || action.type;
       const detail = error instanceof UnresolvedDependencyError
         ? " — its customer or estimate didn't sync. See \"Waiting to sync\" on the Estimates screen."
-        : ` — ${error?.message || "the server rejected it"}. See "Waiting to sync" on the Estimates screen.`;
+        : ` — ${errorMessage(error) || "the server rejected it"}. See "Waiting to sync" on the Estimates screen.`;
       useAppStore.getState().showToast(`Couldn't sync an offline ${label}${detail}`);
     }
   }).then(() => {

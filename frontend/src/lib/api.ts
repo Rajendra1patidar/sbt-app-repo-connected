@@ -6,6 +6,14 @@
  * Falls back to localhost for local dev.
  */
 
+import type {
+  AppNotification, ArchiveResult, AuthUser, BillDocument, BulkAdjustmentResult, Contractor, Customer, DeadStockRow,
+  Draft, DocumentDeliveryResult, DocumentRemoveResult, DocumentResult, DocumentRestoreResult, DocumentReturnResult,
+  Expense, Godown, Id, Item, LabourSession, LoginResult, Loose, MessageResult, Payment, PaymentBody, PaymentRemoveResult,
+  PaymentResult, PinChangeResult, PortalPinResult, Purchase, PurchaseResult, ReorderSuggestion, ScoreRule,
+  SentForApproval, Settings, StockAdjustment, StockLineInput, TransferInput, Vendor,
+} from "../types";
+
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 const TOKEN_KEY = "sbt_token";
 
@@ -46,13 +54,14 @@ function handleUnauthorized() {
 }
 
 /** Mongo docs come back as _id — the whole frontend expects `id`. */
-function normalize(value: any): any {
+function normalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalize);
   if (value && typeof value === "object") {
-    const { _id, __v, owner, ...rest } = value;
-    const out: any = { ...rest };
+    const { _id, __v, owner, ...rest } = value as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...rest };
     for (const key of Object.keys(out)) {
-      if (out[key] && typeof out[key] === "object") out[key] = normalize(out[key]);
+      const v = out[key];
+      if (v && typeof v === "object") out[key] = normalize(v);
     }
     if (_id) out.id = _id;
     return out;
@@ -60,7 +69,7 @@ function normalize(value: any): any {
   return value;
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
     super(message);
@@ -68,12 +77,20 @@ class ApiError extends Error {
   }
 }
 
+export { errorStatus, errorMessage } from "./errors";
+
+/** The server's own message from a JSON error body, if it sent one. */
+function bodyMessage(body: unknown): string | undefined {
+  const message = (body as { message?: unknown } | null)?.message;
+  return typeof message === "string" && message ? message : undefined;
+}
+
 /**
  * `raw` skips normalize(): the Customer Portal admin screen links products to
  * categories by their Mongo `_id` and sends those ids back on save, so it needs
  * the response exactly as the server sent it (normalize() renames `_id` to `id`).
  */
-async function request(path: string, options: RequestInit = {}, raw = false) {
+async function request<T = unknown>(path: string, options: RequestInit = {}, raw = false): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string> | undefined),
@@ -87,7 +104,7 @@ async function request(path: string, options: RequestInit = {}, raw = false) {
     throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
   }
 
-  let body: any = null;
+  let body: unknown = null;
   try {
     body = await res.json();
   } catch {
@@ -96,9 +113,9 @@ async function request(path: string, options: RequestInit = {}, raw = false) {
 
   if (!res.ok) {
     if (res.status === 401) handleUnauthorized();
-    throw new ApiError(body?.message || `Request failed (${res.status})`, res.status);
+    throw new ApiError(bodyMessage(body) || `Request failed (${res.status})`, res.status);
   }
-  return raw ? body : normalize(body);
+  return (raw ? body : normalize(body)) as T;
 }
 
 /**
@@ -138,8 +155,7 @@ async function downloadFile(path: string, fallbackFilename: string) {
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
-      const body = await res.json();
-      message = body?.message || message;
+      message = bodyMessage(await res.json()) || message;
     } catch {
       /* non-JSON error body */
     }
@@ -169,7 +185,7 @@ async function downloadFile(path: string, fallbackFilename: string) {
  * fills that in itself, including the multipart boundary, which is required
  * for the server to be able to parse the body at all.
  */
-async function requestFile(path: string, file: File, fieldName: string) {
+async function requestFile<T = unknown>(path: string, file: File, fieldName: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -183,7 +199,7 @@ async function requestFile(path: string, file: File, fieldName: string) {
     throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
   }
 
-  let body: any = null;
+  let body: unknown = null;
   try {
     body = await res.json();
   } catch {
@@ -192,9 +208,9 @@ async function requestFile(path: string, file: File, fieldName: string) {
 
   if (!res.ok) {
     if (res.status === 401) handleUnauthorized();
-    throw new ApiError(body?.message || `Request failed (${res.status})`, res.status);
+    throw new ApiError(bodyMessage(body) || `Request failed (${res.status})`, res.status);
   }
-  return normalize(body);
+  return normalize(body) as T;
 }
 
 /**
@@ -218,7 +234,7 @@ async function requestBlob(path: string): Promise<Blob> {
     if (res.status === 401) handleUnauthorized();
     let message = `Request failed (${res.status})`;
     try {
-      message = (await res.json())?.message || message;
+      message = bodyMessage(await res.json()) || message;
     } catch {
       /* non-JSON error body */
     }
@@ -227,31 +243,39 @@ async function requestBlob(path: string): Promise<Blob> {
   return res.blob();
 }
 
-function crud(base: string) {
+/** The five calls every plain collection has. Individual collections override the ones whose answer is not the bare record. */
+function crud<T>(base: string) {
   return {
-    list: () => request(base),
-    create: (v: any) => request(base, { method: "POST", body: JSON.stringify(v) }),
-    update: (id: string, v: any) => request(`${base}/${id}`, { method: "PUT", body: JSON.stringify(v) }),
-    remove: (id: string) => request(`${base}/${id}`, { method: "DELETE" }),
+    list: () => request<T[]>(base),
+    create: (v: Draft<T>) => request<T>(base, { method: "POST", body: JSON.stringify(v) }),
+    update: (id: Id, v: Draft<T>) => request<T>(`${base}/${id}`, { method: "PUT", body: JSON.stringify(v) }),
+    remove: (id: Id) => request<unknown>(`${base}/${id}`, { method: "DELETE" }),
   };
 }
 
 function documents(type: "estimate" | "challan") {
   const base = `/api/${type}s`;
   return {
-    list: () => request(base),
-    create: (v: any, idempotencyKey?: string) =>
-      request(base, { method: "POST", body: JSON.stringify(v), headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined }),
-    update: (id: string, v: any) => request(`${base}/${id}`, { method: "PUT", body: JSON.stringify(v) }),
-    updateStatus: (id: string, status: string) =>
-      request(`${base}/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
-    addReturn: (id: string, lines: { itemId: string; qty: number }[], date?: string) =>
-      request(`${base}/${id}/returns`, { method: "POST", body: JSON.stringify({ lines, date }) }),
-    addDelivery: (id: string, lines: { itemId: string; qty: number }[], date?: string) =>
-      request(`${base}/${id}/deliveries`, { method: "POST", body: JSON.stringify({ lines, date }) }),
-    remove: (id: string) => request(`${base}/${id}`, { method: "DELETE" }),
-    restore: (id: string) => request(`${base}/${id}/restore`, { method: "POST" }),
+    list: () => request<BillDocument[]>(base),
+    create: (v: Draft<BillDocument>, idempotencyKey?: string) =>
+      request<DocumentResult>(base, { method: "POST", body: JSON.stringify(v), headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined }),
+    update: (id: Id, v: Draft<BillDocument> & { expectedUpdatedAt?: string }) =>
+      request<DocumentResult>(`${base}/${id}`, { method: "PUT", body: JSON.stringify(v) }),
+    updateStatus: (id: Id, status: string) =>
+      request<BillDocument>(`${base}/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
+    addReturn: (id: Id, lines: { itemId: Id; qty: number }[], date?: string) =>
+      request<DocumentReturnResult>(`${base}/${id}/returns`, { method: "POST", body: JSON.stringify({ lines, date }) }),
+    addDelivery: (id: Id, lines: { itemId: Id; qty: number }[], date?: string) =>
+      request<DocumentDeliveryResult>(`${base}/${id}/deliveries`, { method: "POST", body: JSON.stringify({ lines, date }) }),
+    remove: (id: Id) => request<DocumentRemoveResult>(`${base}/${id}`, { method: "DELETE" }),
+    restore: (id: Id) => request<DocumentRestoreResult>(`${base}/${id}/restore`, { method: "POST" }),
   };
+}
+
+/** Query string from only the values that are set (an unset value must not turn into the text "undefined"). */
+function query(params: Record<string, string | undefined>): string {
+  const entries = Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined && e[1] !== "");
+  return entries.length ? `?${new URLSearchParams(entries).toString()}` : "";
 }
 
 export const api = {
@@ -262,140 +286,150 @@ export const api = {
 
   auth: {
     register: (email: string, pin: string, name?: string) =>
-      request("/api/auth/register", { method: "POST", body: JSON.stringify({ email, pin, name }) }),
+      request<LoginResult>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, pin, name }) }),
     login: (email: string, pin: string) =>
-      request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, pin }) }),
-    me: () => request("/api/auth/me"),
+      request<LoginResult>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, pin }) }),
+    me: () => request<AuthUser>("/api/auth/me"),
     changePin: (currentPin: string, newPin: string) =>
-      request("/api/auth/change-pin", { method: "POST", body: JSON.stringify({ currentPin, newPin }) }),
+      request<PinChangeResult>("/api/auth/change-pin", { method: "POST", body: JSON.stringify({ currentPin, newPin }) }),
     forgotPin: (email: string) =>
-      request("/api/auth/forgot-pin", { method: "POST", body: JSON.stringify({ email }) }),
+      request<MessageResult>("/api/auth/forgot-pin", { method: "POST", body: JSON.stringify({ email }) }),
     resetPin: (email: string, token: string, newPin: string) =>
-      request("/api/auth/reset-pin", { method: "POST", body: JSON.stringify({ email, token, newPin }) }),
+      request<MessageResult>("/api/auth/reset-pin", { method: "POST", body: JSON.stringify({ email, token, newPin }) }),
   },
 
   customers: {
-    ...crud("/api/customers"),
-    // Issues (or re-issues) this customer's Booking Portal PIN, e.g. to hand it
-    // to them again if they've forgotten it. Returns { phone, pin }.
-    regeneratePortalPin: (id: string) => request(`/api/customers/${id}/portal-pin`, { method: "POST" }),
+    ...crud<Customer>("/api/customers"),
     // remove() archives (the server never deletes a customer); restore() brings an archived one back.
-    restore: (id: string) => request(`/api/customers/${id}/restore`, { method: "POST" }),
+    remove: (id: Id) => request<ArchiveResult>(`/api/customers/${id}`, { method: "DELETE" }),
+    restore: (id: Id) => request<ArchiveResult>(`/api/customers/${id}/restore`, { method: "POST" }),
+    // Issues (or re-issues) this customer's Booking Portal PIN, e.g. to hand it
+    // to them again if they've forgotten it.
+    regeneratePortalPin: (id: Id) => request<PortalPinResult>(`/api/customers/${id}/portal-pin`, { method: "POST" }),
   },
   items: {
-    ...crud("/api/items"),
-    lowStock: () => request("/api/items/meta/low-stock"),
-    insights: (id: string) => request(`/api/items/${id}/insights`),
+    ...crud<Item>("/api/items"),
+    lowStock: () => request<Item[]>("/api/items/meta/low-stock"),
+    insights: (id: Id) => request<Loose>(`/api/items/${id}/insights`),
   },
+  // An order is a Purchase document with source "order" (see backend/controllers/orderController.js).
   orders: {
-    ...crud("/api/orders"),
-    recordPayment: (id: string, v: any) => request(`/api/orders/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
-    attachInvoice: (id: string, file: File) => requestFile(`/api/orders/${id}/invoice`, file, "invoice"),
-    getInvoiceImage: (id: string) => requestBlob(`/api/orders/${id}/invoice-image`),
-    removeInvoice: (id: string) => request(`/api/orders/${id}/invoice`, { method: "DELETE" }),
+    ...crud<Purchase>("/api/orders"),
+    create: (v: Draft<Purchase>) => request<PurchaseResult>("/api/orders", { method: "POST", body: JSON.stringify(v) }),
+    recordPayment: (id: Id, v: PaymentBody) => request<PurchaseResult>(`/api/orders/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
+    attachInvoice: (id: Id, file: File) => requestFile<Purchase>(`/api/orders/${id}/invoice`, file, "invoice"),
+    getInvoiceImage: (id: Id) => requestBlob(`/api/orders/${id}/invoice-image`),
+    removeInvoice: (id: Id) => request<Purchase>(`/api/orders/${id}/invoice`, { method: "DELETE" }),
   },
-  expenses: crud("/api/expenses"),
-  payments: crud("/api/payments"),
-  contractors: crud("/api/contractors"),
-  scoreRules: crud("/api/score-rules"),
+  expenses: crud<Expense>("/api/expenses"),
+  payments: {
+    ...crud<Payment>("/api/payments"),
+    create: (v: Draft<Payment>) => request<PaymentResult>("/api/payments", { method: "POST", body: JSON.stringify(v) }),
+    remove: (id: Id) => request<PaymentRemoveResult>(`/api/payments/${id}`, { method: "DELETE" }),
+  },
+  contractors: crud<Contractor>("/api/contractors"),
+  scoreRules: crud<ScoreRule>("/api/score-rules"),
 
   capture: {
     // AI fallback for the quick-capture bar — only called when the local
     // regex parser can't confidently read what was typed. Backend resolves
     // item/customer/vendor ids itself (it has the DB), so this only ever
     // sends the raw typed line, nothing else.
-    parse: (text: string) => request("/api/capture/parse", { method: "POST", body: JSON.stringify({ text }) }),
+    parse: (text: string) => request<Loose>("/api/capture/parse", { method: "POST", body: JSON.stringify({ text }) }),
   },
 
   vendors: {
-    ...crud("/api/vendors"),
+    ...crud<Vendor>("/api/vendors"),
     findDuplicate: (name: string, phone: string) =>
-      request(`/api/vendors/meta/find-duplicate?name=${encodeURIComponent(name)}&phone=${encodeURIComponent(phone)}`),
-    statement: (id: string) => request(`/api/vendors/${id}/statement`),
-    recordPayment: (id: string, v: any) => request(`/api/vendors/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
+      request<{ duplicate: boolean; vendor: Vendor | null }>(
+        `/api/vendors/meta/find-duplicate?name=${encodeURIComponent(name)}&phone=${encodeURIComponent(phone)}`
+      ),
+    statement: (id: Id) => request<Loose>(`/api/vendors/${id}/statement`),
+    recordPayment: (id: Id, v: PaymentBody & { vendorId?: never }) =>
+      request<Loose>(`/api/vendors/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
   },
 
   godowns: {
-    ...crud("/api/godowns"),
-    setDefault: (id: string) => request(`/api/godowns/${id}/set-default`, { method: "PUT" }),
-    transfer: (v: any) => request(`/api/inventory/transfer`, { method: "POST", body: JSON.stringify(v) }),
+    ...crud<Godown>("/api/godowns"),
+    setDefault: (id: Id) => request<Godown>(`/api/godowns/${id}/set-default`, { method: "PUT" }),
+    transfer: (v: TransferInput) => request<Loose>(`/api/inventory/transfer`, { method: "POST", body: JSON.stringify(v) }),
   },
 
   purchases: {
-    ...crud("/api/purchases"),
-    recordPayment: (id: string, v: any) => request(`/api/purchases/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
-    attachInvoice: (id: string, file: File) => requestFile(`/api/purchases/${id}/invoice`, file, "invoice"),
-    getInvoiceImage: (id: string) => requestBlob(`/api/purchases/${id}/invoice-image`),
-    removeInvoice: (id: string) => request(`/api/purchases/${id}/invoice`, { method: "DELETE" }),
+    ...crud<Purchase>("/api/purchases"),
+    // Above a staff member's approval limit the server answers "sent for approval" instead of the purchase.
+    create: (v: Draft<Purchase>) => request<PurchaseResult | SentForApproval>("/api/purchases", { method: "POST", body: JSON.stringify(v) }),
+    recordPayment: (id: Id, v: PaymentBody) => request<PurchaseResult>(`/api/purchases/${id}/payments`, { method: "POST", body: JSON.stringify(v) }),
+    attachInvoice: (id: Id, file: File) => requestFile<Purchase>(`/api/purchases/${id}/invoice`, file, "invoice"),
+    getInvoiceImage: (id: Id) => requestBlob(`/api/purchases/${id}/invoice-image`),
+    removeInvoice: (id: Id) => request<Purchase>(`/api/purchases/${id}/invoice`, { method: "DELETE" }),
   },
 
   ledger: {
     trialBalance: (from?: string, to?: string) =>
-      request(`/api/ledger/trial-balance${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
+      request<Loose>(`/api/ledger/trial-balance${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
     profitAndLoss: (from?: string, to?: string) =>
-      request(`/api/ledger/profit-loss${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
-    balanceSheet: (asOfDate?: string) => request(`/api/ledger/balance-sheet${asOfDate ? `?asOfDate=${asOfDate}` : ""}`),
+      request<Loose>(`/api/ledger/profit-loss${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
+    balanceSheet: (asOfDate?: string) => request<Loose>(`/api/ledger/balance-sheet${asOfDate ? `?asOfDate=${asOfDate}` : ""}`),
     dayBook: (from?: string, to?: string) =>
-      request(`/api/ledger/day-book${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
+      request<Loose>(`/api/ledger/day-book${from && to ? `?startDate=${from}&endDate=${to}` : ""}`),
     accountBalance: (account: string, from?: string, to?: string) => {
       const params = new URLSearchParams({ account });
       if (from) params.set("startDate", from);
       if (to) params.set("endDate", to);
-      return request(`/api/ledger/account-balance?${params.toString()}`);
+      return request<Loose>(`/api/ledger/account-balance?${params.toString()}`);
     },
-    stockValuation: () => request("/api/ledger/stock-valuation"),
-    customerStatement: (id: string) => request(`/api/ledger/customers/${id}/statement`),
+    stockValuation: () => request<Loose>("/api/ledger/stock-valuation"),
+    customerStatement: (id: Id) => request<Loose>(`/api/ledger/customers/${id}/statement`),
   },
 
   financialYears: {
-    list: () => request("/api/financial-years"),
-    create: (v: any) => request("/api/financial-years", { method: "POST", body: JSON.stringify(v) }),
-    close: (id: string) => request(`/api/financial-years/${id}/close`, { method: "POST" }),
+    list: () => request<Loose>("/api/financial-years"),
+    create: (v: object) => request<Loose>("/api/financial-years", { method: "POST", body: JSON.stringify(v) }),
+    close: (id: Id) => request<Loose>(`/api/financial-years/${id}/close`, { method: "POST" }),
   },
 
   labourSessions: {
-    list: (from?: string, to?: string) => request(`/api/labour-sessions${from && to ? `?from=${from}&to=${to}` : ""}`),
-    create: (v: any) => request("/api/labour-sessions", { method: "POST", body: JSON.stringify(v) }),
-    remove: (id: string) => request(`/api/labour-sessions/${id}`, { method: "DELETE" }),
-    workers: () => request("/api/labour-sessions/meta/workers"),
+    list: (from?: string, to?: string) => request<LabourSession[]>(`/api/labour-sessions${from && to ? `?from=${from}&to=${to}` : ""}`),
+    create: (v: Draft<LabourSession>) => request<LabourSession>("/api/labour-sessions", { method: "POST", body: JSON.stringify(v) }),
+    remove: (id: Id) => request<unknown>(`/api/labour-sessions/${id}`, { method: "DELETE" }),
+    workers: () => request<string[]>("/api/labour-sessions/meta/workers"),
   },
 
   // Customer Portal admin: every call is `raw` (see request()) because PortalAdminView works with `_id`.
   portalAdmin: {
-    get: () => request("/api/portal-admin", {}, true),
-    saveContent: (v: any) => request("/api/portal-admin/content", { method: "PUT", body: JSON.stringify(v) }, true),
-    saveItem: (v: any) => request("/api/portal-admin/items", { method: "POST", body: JSON.stringify(v) }, true),
-    removeItem: (id: string) => request(`/api/portal-admin/items/${id}`, { method: "DELETE" }, true),
+    get: () => request<Loose>("/api/portal-admin", {}, true),
+    saveContent: (v: object) => request<Loose>("/api/portal-admin/content", { method: "PUT", body: JSON.stringify(v) }, true),
+    saveItem: (v: object) => request<Loose>("/api/portal-admin/items", { method: "POST", body: JSON.stringify(v) }, true),
+    removeItem: (id: Id) => request<Loose>(`/api/portal-admin/items/${id}`, { method: "DELETE" }, true),
     // Asks the server for a signed Cloudinary upload; the file itself then goes browser → Cloudinary.
     uploadUrl: (v: { contentType: string; size: number }) =>
-      request("/api/portal-admin/upload-url", { method: "POST", body: JSON.stringify(v) }, true),
+      request<Loose>("/api/portal-admin/upload-url", { method: "POST", body: JSON.stringify(v) }, true),
     // "Request access" from the public portal: list who is waiting, approve (makes the customer + PIN), dismiss.
-    accessRequests: () => request("/api/portal-admin/access-requests", {}, true),
-    approveRequest: (id: string) => request(`/api/portal-admin/access-requests/${id}/approve`, { method: "POST" }, true),
-    dismissRequest: (id: string) => request(`/api/portal-admin/access-requests/${id}/dismiss`, { method: "POST" }, true),
+    accessRequests: () => request<Loose>("/api/portal-admin/access-requests", {}, true),
+    approveRequest: (id: Id) => request<Loose>(`/api/portal-admin/access-requests/${id}/approve`, { method: "POST" }, true),
+    dismissRequest: (id: Id) => request<Loose>(`/api/portal-admin/access-requests/${id}/dismiss`, { method: "POST" }, true),
   },
   settings: {
-    get: () => request("/api/settings"),
-    update: (v: any) => request("/api/settings", { method: "PUT", body: JSON.stringify(v) }),
+    get: () => request<Settings>("/api/settings"),
+    update: (v: Partial<Settings>) => request<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(v) }),
   },
 
   stockAdjustments: {
-    list: (itemId?: string) => request(`/api/stock-adjustments${itemId ? `?itemId=${itemId}` : ""}`),
-    create: (v: { itemId: string; newStock: number; newStockKg?: number; reason?: string; date?: string; godownId?: string }) =>
-      request("/api/stock-adjustments", { method: "POST", body: JSON.stringify(v) }),
+    list: (itemId?: Id) => request<StockAdjustment[]>(`/api/stock-adjustments${itemId ? `?itemId=${itemId}` : ""}`),
+    create: (v: { itemId: Id; newStock: number; newStockKg?: number; reason?: string; date?: string; godownId?: Id }) =>
+      request<Loose>("/api/stock-adjustments", { method: "POST", body: JSON.stringify(v) }),
     // `godownId` sets which location every line was counted at (a stock take
     // is normally done one physical location at a time); an individual line
     // can still override it via its own `godownId` if ever needed.
-    bulk: (v: { lines: { itemId: string; newStock: number; newStockKg?: number; reason?: string; godownId?: string }[]; reason?: string; date?: string; godownId?: string }) =>
-      request("/api/stock-adjustments/bulk", { method: "POST", body: JSON.stringify(v) }),
+    bulk: (v: { lines: StockLineInput[]; reason?: string; date?: string; godownId?: Id }) =>
+      request<BulkAdjustmentResult>("/api/stock-adjustments/bulk", { method: "POST", body: JSON.stringify(v) }),
   },
 
   // Owner-only (server returns 403 for a staff login) — see routes/auditLogRoutes.js.
   auditLogs: {
-    list: (params?: { model?: string; docId?: string; action?: string }) => {
-      const qs = new URLSearchParams(params as any).toString();
-      return request(`/api/audit-logs${qs ? `?${qs}` : ""}`);
-    },
+    list: (params?: { model?: string; docId?: string; action?: string }) =>
+      request<Loose>(`/api/audit-logs${query({ model: params?.model, docId: params?.docId, action: params?.action })}`),
   },
 
   dataExport: {
@@ -407,51 +441,49 @@ export const api = {
   // with backend/scripts/restoreBackup.js and your BACKUP_PASSPHRASE); `status` says
   // when the last good nightly backup happened and how each nightly job last went.
   backup: {
-    status: () => request("/api/backup/status"),
+    status: () => request<Loose>("/api/backup/status"),
     download: () => downloadFile("/api/backup/download", "sbt-backup.sbtbackup"),
   },
 
   documents,
 
   reports: {
-    summary: () => request("/api/reports/summary"),
-    reorderSuggestions: () => request("/api/reports/reorder-suggestions"),
-    deadStock: () => request("/api/reports/dead-stock"),
-    arAging: (asOfDate?: string) => request(`/api/reports/ar-aging${asOfDate ? `?asOfDate=${asOfDate}` : ""}`),
-    customerCredit: () => request("/api/reports/customer-credit"),
-    vendorScorecard: () => request("/api/reports/vendor-scorecard"),
-    cashFlowForecast: () => request("/api/reports/cash-flow-forecast"),
+    summary: () => request<Loose>("/api/reports/summary"),
+    reorderSuggestions: () => request<ReorderSuggestion[]>("/api/reports/reorder-suggestions"),
+    deadStock: () => request<DeadStockRow[]>("/api/reports/dead-stock"),
+    arAging: (asOfDate?: string) => request<Loose>(`/api/reports/ar-aging${asOfDate ? `?asOfDate=${asOfDate}` : ""}`),
+    customerCredit: () => request<Loose>("/api/reports/customer-credit"),
+    vendorScorecard: () => request<Loose>("/api/reports/vendor-scorecard"),
+    cashFlowForecast: () => request<Loose>("/api/reports/cash-flow-forecast"),
   },
 
   notifications: {
-    list: () => request("/api/notifications"),
-    unreadCount: () => request("/api/notifications/unread-count"),
-    markRead: (id: string) => request(`/api/notifications/${id}/read`, { method: "PATCH" }),
-    markAllRead: () => request("/api/notifications/mark-all-read", { method: "PATCH" }),
-    remove: (id: string) => request(`/api/notifications/${id}`, { method: "DELETE" }),
-    clearAll: () => request("/api/notifications", { method: "DELETE" }),
+    list: () => request<AppNotification[]>("/api/notifications"),
+    unreadCount: () => request<{ count: number }>("/api/notifications/unread-count"),
+    markRead: (id: Id) => request<unknown>(`/api/notifications/${id}/read`, { method: "PATCH" }),
+    markAllRead: () => request<unknown>("/api/notifications/mark-all-read", { method: "PATCH" }),
+    remove: (id: Id) => request<unknown>(`/api/notifications/${id}`, { method: "DELETE" }),
+    clearAll: () => request<unknown>("/api/notifications", { method: "DELETE" }),
   },
 
   approvals: {
-    list: (status?: string) => request(`/api/approvals${status ? `?status=${status}` : ""}`),
-    approve: (id: string, note?: string) => request(`/api/approvals/${id}/approve`, { method: "POST", body: JSON.stringify({ note }) }),
-    reject: (id: string, note?: string) => request(`/api/approvals/${id}/reject`, { method: "POST", body: JSON.stringify({ note }) }),
+    list: (status?: string) => request<Loose>(`/api/approvals${status ? `?status=${status}` : ""}`),
+    approve: (id: Id, note?: string) => request<Loose>(`/api/approvals/${id}/approve`, { method: "POST", body: JSON.stringify({ note }) }),
+    reject: (id: Id, note?: string) => request<Loose>(`/api/approvals/${id}/reject`, { method: "POST", body: JSON.stringify({ note }) }),
   },
 
   staff: {
-    list: () => request("/api/auth/staff"),
-    create: (v: { email: string; pin: string; name?: string }) => request("/api/auth/staff", { method: "POST", body: JSON.stringify(v) }),
-    remove: (id: string) => request(`/api/auth/staff/${id}`, { method: "DELETE" }),
+    list: () => request<AuthUser[]>("/api/auth/staff"),
+    create: (v: { email: string; pin: string; name?: string }) => request<AuthUser>("/api/auth/staff", { method: "POST", body: JSON.stringify(v) }),
+    remove: (id: Id) => request<unknown>(`/api/auth/staff/${id}`, { method: "DELETE" }),
   },
 
   bankStatement: {
     import: (rows: { date: string; description: string; amount: number }[]) =>
-      request("/api/bank-statement/import", { method: "POST", body: JSON.stringify({ rows }) }),
-    list: (matched?: boolean) => request(`/api/bank-statement${matched !== undefined ? `?matched=${matched}` : ""}`),
-    candidates: (date: string, amount: number) => request(`/api/bank-statement/candidates?date=${date}&amount=${amount}`),
-    match: (id: string, ledgerEntryId: string) => request(`/api/bank-statement/${id}/match`, { method: "POST", body: JSON.stringify({ ledgerEntryId }) }),
-    unmatch: (id: string) => request(`/api/bank-statement/${id}/unmatch`, { method: "POST" }),
+      request<Loose>("/api/bank-statement/import", { method: "POST", body: JSON.stringify({ rows }) }),
+    list: (matched?: boolean) => request<Loose>(`/api/bank-statement${matched !== undefined ? `?matched=${matched}` : ""}`),
+    candidates: (date: string, amount: number) => request<Loose>(`/api/bank-statement/candidates?date=${date}&amount=${amount}`),
+    match: (id: Id, ledgerEntryId: Id) => request<Loose>(`/api/bank-statement/${id}/match`, { method: "POST", body: JSON.stringify({ ledgerEntryId }) }),
+    unmatch: (id: Id) => request<Loose>(`/api/bank-statement/${id}/unmatch`, { method: "POST" }),
   },
 };
-
-export { ApiError };

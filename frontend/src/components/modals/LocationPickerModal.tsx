@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Loader2, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { MAPBOX_TOKEN, loadMapbox, reverseGeocode, suggestPlaces, SERVICE_REGION_CENTER, SERVICE_REGION_BBOX, SERVICE_REGION_DEFAULT_ZOOM } from "../../lib/mapbox";
+import { Group, GroupRow, PrimaryButton, SearchField, Sheet, TextButton } from "../ui/kit";
 
-import { IconButton } from "../ui/kit";
+/* ---- Pick a location on the map ----
+ * A tall sheet over the form that asked for it (so one layer higher than a normal sheet). A phone only starts
+ * a swipe-down from the sheet's top edge or title, never from the body, so dragging the map is safe. */
 export function LocationPickerModal({ initialAddress, initialLat, initialLng, onClose, onPick }: any) {
   const mapDivRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const mapRef = useRef<any>(null);
   const markerRef = useRef<any>(null);
   const [address, setAddress] = useState(initialAddress || "");
@@ -127,78 +129,46 @@ export function LocationPickerModal({ initialAddress, initialLat, initialLng, on
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[var(--scrim)] p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-card px-6 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-sheet">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-display text-lg font-semibold text-ink">Pick location on map</h3>
-          <IconButton label="Close" className="-mr-1.5" onClick={onClose}><X size={18} /></IconButton>
+    <Sheet
+      onClose={onClose} z={70} title="Pick location" tall
+      trailing={<TextButton tone="quiet" onClick={onClose} className="-mr-1 shrink-0 px-1">Cancel</TextButton>}
+      footer={<PrimaryButton disabled={!coords} onClick={() => coords && onPick({ address, lat: coords.lat, lng: coords.lng })}>Use this location</PrimaryButton>}
+    >
+      {status === "error" ? (
+        <div role="alert" className="rounded-control bg-warn-50 px-4 py-3 text-[15px] text-warn-700">
+          {!MAPBOX_TOKEN
+            ? "No Mapbox access token is configured. Add VITE_MAPBOX_TOKEN to your environment variables (Netlify site settings) to enable the map picker."
+            : errorDetail || "Couldn't load the map. Check your Mapbox token."}
         </div>
-
-        {status === "error" ? (
-          <div className="rounded-xl bg-warn-50 border border-warn-200 px-4 py-3 text-sm text-warn-800">
-            {!MAPBOX_TOKEN
-              ? "No Mapbox access token is configured. Add VITE_MAPBOX_TOKEN to your environment variables (Netlify site settings) to enable the map picker."
-              : errorDetail || "Couldn't load the map. Check your Mapbox token."}
+      ) : (
+        <>
+          <SearchField className="!h-11" value={query} onChange={setQuery} placeholder="Search for an address or place" ariaLabel="Search for an address or place" />
+          {suggestions.length > 0 && (
+            <Group className="mt-2">
+              {suggestions.map((s, i) => (
+                <GroupRow key={i} onClick={() => pickSuggestion(s)} className="min-h-[48px] py-2">
+                  <span className="text-[15px] text-ink">{s.place_name}</span>
+                </GroupRow>
+              ))}
+            </Group>
+          )}
+          <div className="relative mt-3 w-full rounded-group bg-paper" style={{ height: 320 }}>
+            <div
+              ref={mapDivRef}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%", borderRadius: 12, overflow: "hidden" }}
+            />
+            {status === "loading" && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-[15px] text-mute">
+                <Loader2 size={16} className="animate-spin" /> Loading map…
+              </div>
+            )}
           </div>
-        ) : (
-          <>
-            <div className="relative mb-3">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-              <input
-                ref={searchInputRef}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search for an address or place..."
-                className="w-full rounded-xl border border-line bg-card py-2.5 pl-9 pr-3 text-sm"
-              />
-              {suggestions.length > 0 && (
-                <div className="absolute left-0 right-0 top-full mt-1 z-10 rounded-xl border border-line bg-card shadow-sheet overflow-hidden">
-                  {suggestions.map((s, i) => (
-                    <button
-                      key={i}
-                      onClick={() => pickSuggestion(s)}
-                      className="block w-full text-left px-3 py-2 text-sm hover:bg-paper"
-                    >
-                      {s.place_name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="relative w-full rounded-xl bg-paper" style={{ height: 320 }}>
-              <div
-                ref={mapDivRef}
-                style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, width: "100%", height: "100%", borderRadius: 12, overflow: "hidden" }}
-              />
-              {status === "loading" && (
-                <div className="absolute inset-0 flex items-center justify-center text-sm text-faint gap-2 pointer-events-none">
-                  <Loader2 size={16} className="animate-spin" /> Loading map…
-                </div>
-              )}
-            </div>
-            <p className="mt-2 text-xs text-faint">Tap the map or drag the pin to fine-tune the exact spot.</p>
-          </>
-        )}
+          <p className="mt-2 text-caption text-mute">Tap the map or drag the pin to fine-tune the exact spot.</p>
+        </>
+      )}
 
-        {address && (
-          <div className="mt-3 rounded-xl bg-paper px-3 py-2.5 text-sm text-ink/80">{address}</div>
-        )}
-
-        <div className="mt-6 flex gap-3">
-          <button onClick={onClose} className="flex-1 rounded-full border border-line py-3 text-sm font-semibold text-ink/70">Cancel</button>
-          <button
-            disabled={!coords}
-            onClick={() => coords && onPick({ address, lat: coords.lat, lng: coords.lng })}
-            className="flex-1 rounded-full bg-brand-500 py-3 text-sm font-semibold text-white disabled:opacity-40"
-          >
-            Use this location
-          </button>
-        </div>
-      </div>
-    </div>
+      {address && <div className="mt-3 rounded-control bg-paper px-3 py-3 text-[15px] text-ink">{address}</div>}
+      <div className="h-3" />
+    </Sheet>
   );
 }
-
-/* ---- DocumentModal ---- */
-
-/* ---- Searchable dropdown (used for customer / item pickers) ---- */

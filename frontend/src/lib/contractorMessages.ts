@@ -1,5 +1,6 @@
 import { fmtMoney, fmtNum } from "./format";
 import { notice } from "./confirm";
+import type { ContractorTotals } from "../types";
 
 /* ---- Contractor share message/print builders ----
  * `c` here is a ContractorScorecardView aggregate that already carries the
@@ -8,7 +9,7 @@ import { notice } from "./confirm";
  * sariaPoints — so these builders just read them rather than re-deriving
  * points with the old fixed 1-bag/10kg formula. */
 
-export function buildContractorMessage(name: string, c: any, currency: string, periodLabel: string, mode: "summary" | "full") {
+export function buildContractorMessage(name: string, c: ContractorTotals, currency: string, periodLabel: string, mode: "summary" | "full") {
   const points = c.points ?? 0;
   let msg = `*${name} — Contractor Summary*\n${periodLabel}\n\n`;
   msg += `Points: ${fmtNum(points)}\n`;
@@ -16,16 +17,16 @@ export function buildContractorMessage(name: string, c: any, currency: string, p
   if (mode === "full") {
     if (c.cementQty > 0) msg += `Cement: ${fmtNum(c.cementQty)} bags (${fmtNum(c.cementPoints ?? c.cementQty)} pts)\n`;
     if (c.sariaQty > 0) msg += `Saria: ${fmtNum(c.sariaQty)} kg (${fmtNum(c.sariaPoints ?? 0)} pts)\n`;
-    const itemRows: any[] = Object.values(c.itemMap).sort((a: any, b: any) => b.amount - a.amount);
+    const itemRows = Object.values(c.itemMap).sort((a, b) => b.amount - a.amount);
     if (itemRows.length) {
       msg += `\nItems:\n`;
-      itemRows.forEach((r: any) => { msg += `• ${r.name} — ${fmtNum(r.qty)} units — ${fmtMoney(r.amount, currency)}\n`; });
+      itemRows.forEach((r) => { msg += `• ${r.name} — ${fmtNum(r.qty)} units — ${fmtMoney(r.amount, currency)}\n`; });
     }
   }
   return msg;
 }
 
-export function buildContractorListMessage(names: string[], byContractor: Record<string, any>, currency: string, periodLabel: string, mode: "summary" | "full") {
+export function buildContractorListMessage(names: string[], byContractor: Record<string, ContractorTotals>, currency: string, periodLabel: string, mode: "summary" | "full") {
   let msg = `*Contractor Points — ${periodLabel}*\n\n`;
   names.forEach((name) => {
     const c = byContractor[name];
@@ -43,7 +44,7 @@ export function capForWhatsApp(msg: string) {
   return msg.length > 1800 ? msg.slice(0, 1750) + "\n…(truncated — use Print for the full list)" : msg;
 }
 
-export function printContractorReport(rows: { name: string; c: any }[], periodLabel: string, mode: "summary" | "full", currency: string, heading: string) {
+export function printContractorReport(rows: { name: string; c: ContractorTotals }[], periodLabel: string, mode: "summary" | "full", currency: string, heading: string) {
   const rowsHtml = rows.map(({ name, c }) => {
     const points = c.points ?? 0;
     const itemsHtml = mode === "full"
@@ -51,7 +52,7 @@ export function printContractorReport(rows: { name: string; c: any }[], periodLa
           [
             c.cementQty > 0 ? `Cement: ${fmtNum(c.cementQty)} bags` : "",
             c.sariaQty > 0 ? `Saria: ${fmtNum(c.sariaQty)} kg` : "",
-            ...Object.values(c.itemMap).sort((a: any, b: any) => b.amount - a.amount).map((r: any) => `${r.name}: ${fmtNum(r.qty)} units — ${fmtMoney(r.amount, currency)}`),
+            ...Object.values(c.itemMap).sort((a, b) => b.amount - a.amount).map((r) => `${r.name}: ${fmtNum(r.qty)} units — ${fmtMoney(r.amount, currency)}`),
           ].filter(Boolean).join("<br/>")
         }</div></td></tr>`
       : "";

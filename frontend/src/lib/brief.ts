@@ -1,6 +1,7 @@
 import { inrCompact } from "./money";
 import { estimateState, localToday } from "./estimates";
 import type { CoverRow } from "./stockCover";
+import type { Estimate } from "../types";
 
 /**
  * The Brief: at most three things worth acting on today, each with one action.
@@ -23,7 +24,7 @@ function daysPhrase(days: number): string {
   return `runs out in about ${days} days`;
 }
 
-export function buildBrief({ cover, estimates, currency = "₹" }: { cover: CoverRow[]; estimates: any[]; currency?: string }): BriefItem[] {
+export function buildBrief({ cover, estimates, currency = "₹" }: { cover: CoverRow[]; estimates: Estimate[]; currency?: string }): BriefItem[] {
   const out: BriefItem[] = [];
 
   // 1) the item closest to running out

@@ -1,20 +1,26 @@
-import React, { useEffect, useState } from "react";
-import { Plus, Trash2, Loader2, ArrowUp, ArrowDown } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { waLink } from "../../lib/contactLinks";
 import { confirm } from "../../lib/confirm";
+import { localToday } from "../../lib/estimates";
 import { portalAccessMessage } from "../../lib/portalAccess";
+import { ActionRow, DetailRow, EmptyNote, FilterChips } from "../ui/blocks";
+import { PlusIcon } from "../ui/icons";
+import { Field, Group, GroupLabel, GroupRow, PrimaryButton, StatusChip, TextButton, TextInput, type ChipTone } from "../ui/kit";
+import { HI_NOTE, PortalCategorySheet, PortalItemSheet, PortalSchemeSheet, toDateInput } from "../modals/PortalAdminSheets";
 import { PortalUploadButton, AddByLink } from "./PortalUploadButton";
 
-import { IconButton } from "../ui/kit";
+/* ---- Customer portal (admin) ----
+ * What visitors see on your customer portal, in six tabs. Categories, Schemes and Media are edited here and
+ * sent to customers together by "Save changes" at the bottom. A portal item is saved by its own sheet.
+ * Requests are people asking for a PIN: one tap approves and opens WhatsApp with the message ready. */
+
 type Tab = "categories" | "items" | "schemes" | "media" | "requests" | "whatsapp";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "categories", label: "Categories" }, { id: "items", label: "Items" }, { id: "schemes", label: "Schemes" },
-  { id: "media", label: "Media" }, { id: "requests", label: "Requests" }, { id: "whatsapp", label: "WhatsApp" },
-];
-const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
-const btnCls = "inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white disabled:opacity-50";
-const toDateInput = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+const TAB_LABELS: Record<Tab, string> = { categories: "Categories", items: "Items", schemes: "Schemes", media: "Media", requests: "Requests", whatsapp: "WhatsApp" };
+const TABS: Tab[] = ["categories", "items", "schemes", "media", "requests", "whatsapp"];
+const SAVED_TABS: Tab[] = ["categories", "schemes", "media"];
+
 const timeAgo = (iso: string) => {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return "just now";
@@ -23,8 +29,22 @@ const timeAgo = (iso: string) => {
   if (hours < 24) return `${hours} h ago`;
   return `${Math.floor(hours / 24)} days ago`;
 };
-const hiNote = "Optional. If you leave a Hindi box empty, people who pick Hindi see the English text.";
 const emptyItem = { name: "", nameHi: "", description: "", descriptionHi: "", categoryId: "", photos: [] as string[], videoUrl: "", show: true, item: "" };
+
+type SheetState =
+  | { kind: "category"; index: number | null }
+  | { kind: "scheme"; index: number | null }
+  | { kind: "item"; item: any }
+  | null;
+
+function schemeChip(s: any, today: string): { tone: ChipTone; label: string } {
+  if (s.active === false) return { tone: "draft", label: "Paused" };
+  const start = toDateInput(s.startsAt);
+  const end = toDateInput(s.endsAt);
+  if (start && today < start) return { tone: "action", label: "Upcoming" };
+  if (end && today > end) return { tone: "draft", label: "Ended" };
+  return { tone: "gain", label: "Live" };
+}
 
 export function PortalAdminView({ settings, showToast }: any) {
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") === "requests" ? "requests" : "categories"));
@@ -35,13 +55,16 @@ export function PortalAdminView({ settings, showToast }: any) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [content, setContent] = useState<any>({ categories: [], schemes: [], heroVideoUrl: "" });
+  const [savedJson, setSavedJson] = useState(JSON.stringify({ categories: [], schemes: [], heroVideoUrl: "" }));
   const [items, setItems] = useState<any[]>([]);
   const [inventory, setInventory] = useState<any[]>([]);
-  const [draft, setDraft] = useState<any>(emptyItem);
+  const [sheet, setSheet] = useState<SheetState>(null);
+  const contentDirty = JSON.stringify(content) !== savedJson;
+  const today = localToday();
 
   useEffect(() => {
     api.portalAdmin.get()
-      .then((r: any) => { setContent(r.content); setItems(r.items); setInventory(r.inventory); })
+      .then((r: any) => { setContent(r.content); setSavedJson(JSON.stringify(r.content)); setItems(r.items); setInventory(r.inventory); })
       .catch((e: any) => setError(e.message || "Could not load"))
       .finally(() => setLoading(false));
     refreshRequests();
@@ -92,221 +115,238 @@ export function PortalAdminView({ settings, showToast }: any) {
         categories: content.categories,
         schemes: content.schemes.map((s: any) => ({ ...s, startsAt: s.startsAt || null, endsAt: s.endsAt || null })),
       });
-      setContent(saved); showToast?.("Customer portal saved");
+      setContent(saved); setSavedJson(JSON.stringify(saved)); showToast?.("Customer portal saved");
     } catch (e: any) { setError(e.message || "Save failed"); } finally { setSaving(false); }
   };
 
-  const saveItem = async () => {
+  const saveItem = async (draft: any) => {
     setSaving(true); setError("");
     try {
       const saved = await api.portalAdmin.saveItem({ ...draft, item: draft.item || null });
       setItems((list) => (draft._id ? list.map((i) => (i._id === saved._id ? saved : i)) : [saved, ...list]));
-      setDraft(emptyItem); showToast?.("Portal item saved");
+      setSheet(null); showToast?.("Portal item saved");
     } catch (e: any) { setError(e.message || "Save failed"); } finally { setSaving(false); }
   };
 
-  const removeItem = async (id: string) => {
-    if (!(await confirm({ title: "Remove this item from the customer portal?", message: "Customers will no longer see it.", confirmLabel: "Remove", tone: "danger" }))) return;
-    await api.portalAdmin.removeItem(id);
-    setItems((l) => l.filter((i) => i._id !== id));
+  const removeItem = async (id: string): Promise<boolean> => {
+    if (!(await confirm({ title: "Remove this item from the customer portal?", message: "Customers will no longer see it.", confirmLabel: "Remove", tone: "danger" }))) return false;
+    try {
+      await api.portalAdmin.removeItem(id);
+      setItems((l) => l.filter((i) => i._id !== id));
+      return true;
+    } catch (e: any) { setError(e.message || "Could not remove that item"); return false; }
   };
 
-  const setCat = (i: number, patch: any) => setContent((c: any) => ({ ...c, categories: c.categories.map((x: any, k: number) => (k === i ? { ...x, ...patch } : x)) }));
-  const moveCat = (i: number, d: number) => setContent((c: any) => {
-    const a = [...c.categories]; const j = i + d; if (j < 0 || j >= a.length) return c;
-    [a[i], a[j]] = [a[j], a[i]]; return { ...c, categories: a };
-  });
-  const setScheme = (i: number, patch: any) => setContent((c: any) => ({ ...c, schemes: c.schemes.map((x: any, k: number) => (k === i ? { ...x, ...patch } : x)) }));
-  const uploadedHint = () => showToast?.("Uploaded. Press Save to show it to customers.");
-  const catName = (id: string) => content.categories.find((c: any) => String(c._id) === id)?.name || "—";
+  const openSheet = (s: SheetState) => { setError(""); setSheet(s); };
 
-  if (loading) return <div className="p-8"><Loader2 className="animate-spin" /></div>;
+  const applyCategory = (index: number | null, cat: any) => {
+    setContent((c: any) => ({ ...c, categories: index == null ? [...c.categories, cat] : c.categories.map((x: any, k: number) => (k === index ? { ...x, ...cat } : x)) }));
+    setSheet(null);
+  };
+  const deleteCategory = (index: number) => { setContent((c: any) => ({ ...c, categories: c.categories.filter((_: any, k: number) => k !== index) })); setSheet(null); };
+  const moveCat = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= content.categories.length) return;
+    setContent((c: any) => { const a = [...c.categories]; [a[i], a[j]] = [a[j], a[i]]; return { ...c, categories: a }; });
+    setSheet({ kind: "category", index: j });
+  };
+  const applyScheme = (index: number | null, s: any) => {
+    setContent((c: any) => ({ ...c, schemes: index == null ? [...c.schemes, s] : c.schemes.map((x: any, k: number) => (k === index ? { ...x, ...s } : x)) }));
+    setSheet(null);
+  };
+  const deleteScheme = (index: number) => { setContent((c: any) => ({ ...c, schemes: c.schemes.filter((_: any, k: number) => k !== index) })); setSheet(null); };
+
+  const uploadedHint = () => showToast?.("Uploaded. Press Save to show it to customers.");
+  const catName = (id: string) => content.categories.find((c: any) => String(c._id) === id)?.name || "No category";
+
+  if (loading) return <p className="px-5 py-10 text-center text-[15px] text-mute"><Loader2 className="mx-auto mb-2 animate-spin" aria-hidden="true" />Loading…</p>;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 p-4 md:p-8">
-      <h1 className="text-2xl font-semibold">Customer Portal</h1>
-      <p className="text-sm text-slate-600">What visitors see on your customer portal. Anyone can browse; they sign in with their mobile number and PIN only when they tap "Enquire now". Prices are never shown, and enquiries go to you on WhatsApp.</p>
-      <div className="flex gap-5 border-b border-slate-200 overflow-x-auto">
-        {TABS.map((t) => (
-          <button key={t.id} onClick={() => setTab(t.id)} className={`py-2.5 text-sm whitespace-nowrap ${tab === t.id ? "border-b-2 border-blue-600 font-semibold" : "text-slate-600"}`}>
-            {t.label}
-            {t.id === "requests" && requests.length > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white">{requests.length}</span>}
-          </button>
-        ))}
-      </div>
+    <div className="px-5 pb-28 md:pb-12">
+      <p className="mt-3 px-1 text-caption text-mute">What visitors see on your customer portal. Anyone can browse; they sign in with their mobile number and PIN only when they tap "Enquire now". Prices are never shown, and enquiries go to you on WhatsApp.</p>
+
+      <FilterChips className="mt-3" ariaLabel="Portal sections" value={tab} onChange={(v) => setTab(v as Tab)}
+        options={TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: t === "requests" && requests.length > 0 ? requests.length : undefined }))} />
+
       {requests.length > 0 && tab !== "requests" && (
-        <button onClick={() => setTab("requests")} className="w-full rounded-xl bg-blue-50 px-4 py-2.5 text-left text-sm text-blue-900">
-          {requests.length} {requests.length === 1 ? "person is" : "people are"} waiting for a PIN. Tap to review.
-        </button>
+        <Group className="mt-3">
+          <GroupRow onClick={() => setTab("requests")} chevron className="min-h-[52px]">
+            <span className="text-[15px] font-medium text-insight-600">{requests.length} {requests.length === 1 ? "person is" : "people are"} waiting for a PIN. Tap to review.</span>
+          </GroupRow>
+        </Group>
       )}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {error && !sheet && <p role="alert" className="mt-3 rounded-control bg-bad-50 px-3 py-2 text-caption text-bad-600">{error}</p>}
 
       {tab === "categories" && (
-        <div className="space-y-3 rounded-2xl bg-white p-4">
-          {content.categories.map((c: any, i: number) => (
-            <div key={c._id || i} className="flex flex-wrap items-center gap-2">
-              <IconButton label="Move up" layout="compact" onClick={() => moveCat(i, -1)}><ArrowUp size={16} /></IconButton>
-              <IconButton label="Move down" layout="compact" onClick={() => moveCat(i, 1)}><ArrowDown size={16} /></IconButton>
-              <input aria-label="Category name" className={`${inputCls} flex-1 min-w-[140px]`} value={c.name} onChange={(e) => setCat(i, { name: e.target.value })} />
-              <input aria-label="Category name in Hindi (optional)" lang="hi" className={`${inputCls} flex-1 min-w-[120px]`} placeholder="Hindi name (optional)" value={c.nameHi || ""} onChange={(e) => setCat(i, { nameHi: e.target.value })} />
-              {c.imageUrl && <img src={c.imageUrl} alt="" className="h-10 w-10 rounded-lg object-cover" />}
-              <PortalUploadButton label={c.imageUrl ? "Change cover" : "Upload cover"} accept="image/jpeg,image/png,image/webp" onUploaded={(u) => { setCat(i, { imageUrl: u[0] }); uploadedHint(); }} />
-              <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={c.visible !== false} onChange={(e) => setCat(i, { visible: e.target.checked })} /> Visible</label>
-              <IconButton label="Delete category" tone="danger" layout="compact" onClick={() => setContent((x: any) => ({ ...x, categories: x.categories.filter((_: any, k: number) => k !== i) }))}><Trash2 size={16} /></IconButton>
-            </div>
-          ))}
-          <div className="flex gap-2">
-            <button className={btnCls} onClick={() => setContent((c: any) => ({ ...c, categories: [...c.categories, { name: "", imageUrl: "", visible: true }] }))}><Plus size={14} /> Add category</button>
-            <button className={btnCls} disabled={saving} onClick={saveContent}>Save</button>
-          </div>
-          <p className="text-xs text-slate-600">{hiNote}</p>
-        </div>
+        <>
+          <GroupLabel right={content.categories.length > 0 ? <span>{content.categories.length}</span> : undefined}>Categories</GroupLabel>
+          <Group>
+            {content.categories.map((c: any, i: number) => (
+              <GroupRow key={c._id || i} onClick={() => openSheet({ kind: "category", index: i })} chevron className="min-h-[64px] py-2">
+                <div className="flex items-center gap-3">
+                  {c.imageUrl ? <img src={c.imageUrl} alt="" className="h-11 w-11 shrink-0 rounded-control object-cover" /> : <div className="h-11 w-11 shrink-0 rounded-control bg-paper" />}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-lead font-medium text-ink">{c.name || "Untitled category"}</p>
+                    {c.nameHi && <p lang="hi" className="truncate text-caption text-mute">{c.nameHi}</p>}
+                  </div>
+                  <StatusChip tone={c.visible !== false ? "gain" : "draft"} small>{c.visible !== false ? "Visible" : "Hidden"}</StatusChip>
+                </div>
+              </GroupRow>
+            ))}
+            <ActionRow icon={<PlusIcon size={20} />} label="Add category" onClick={() => openSheet({ kind: "category", index: null })} />
+          </Group>
+        </>
       )}
 
       {tab === "items" && (
-        <div className="space-y-4">
-          <div className="space-y-2 rounded-2xl bg-white p-4">
-            <b>{draft._id ? "Edit portal item" : "Add portal item"}</b>
-            <select aria-label="Pick from inventory" className={inputCls} value={draft.item || ""} onChange={(e) => {
-              const inv = inventory.find((x) => x._id === e.target.value);
-              setDraft((d: any) => ({ ...d, item: e.target.value, name: d.name || inv?.name || "" }));
-            }}>
-              <option value="">Pick from inventory (optional)</option>
-              {inventory.map((x) => <option key={x._id} value={x._id}>{x.name}</option>)}
-            </select>
-            <input aria-label="Display name" className={inputCls} placeholder="Name shown to customers" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <textarea aria-label="Short description" className={inputCls} rows={2} placeholder="Short description" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-            <input aria-label="Name in Hindi (optional)" lang="hi" className={inputCls} placeholder="Name in Hindi (optional)" value={draft.nameHi || ""} onChange={(e) => setDraft({ ...draft, nameHi: e.target.value })} />
-            <textarea aria-label="Description in Hindi (optional)" lang="hi" className={inputCls} rows={2} placeholder="Description in Hindi (optional)" value={draft.descriptionHi || ""} onChange={(e) => setDraft({ ...draft, descriptionHi: e.target.value })} />
-            <p className="text-xs text-slate-600">{hiNote}</p>
-            <select aria-label="Category" className={inputCls} value={draft.categoryId} onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}>
-              <option value="">Category…</option>
-              {content.categories.filter((c: any) => c._id).map((c: any) => <option key={c._id} value={c._id}>{c.name}</option>)}
-            </select>
-            {content.categories.some((c: any) => !c._id && c.name?.trim()) && (
-              <p className="text-xs text-amber-700">New categories appear in this list after you press Save on the Categories tab.</p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {(draft.photos || []).map((u: string, k: number) => (
-                <div key={u} className="relative">
-                  <img src={u} alt={`Photo ${k + 1}`} className="h-16 w-16 rounded-lg object-cover" />
-                  <button type="button" aria-label="Remove photo" className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs shadow" onClick={() => setDraft({ ...draft, photos: draft.photos.filter((x: string) => x !== u) })}>✕</button>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-start gap-2">
-              <PortalUploadButton label="Upload photos" accept="image/jpeg,image/png,image/webp" multiple onUploaded={(urls) => { setDraft((d: any) => ({ ...d, photos: [...(d.photos || []), ...urls].slice(0, 10) })); uploadedHint(); }} />
-              <PortalUploadButton label={draft.videoUrl ? "Replace video" : "Upload video"} accept="video/mp4,video/webm,video/quicktime" onUploaded={(u) => { setDraft((d: any) => ({ ...d, videoUrl: u[0] })); uploadedHint(); }} />
-              {draft.videoUrl && <button type="button" className="self-center text-sm text-red-700" onClick={() => setDraft({ ...draft, videoUrl: "" })}>Remove video</button>}
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <AddByLink placeholder="Add photo by link (https)" onAdd={(u) => setDraft((d: any) => ({ ...d, photos: [...(d.photos || []), u].slice(0, 10) }))} />
-              <AddByLink placeholder="Add video by link (https)" onAdd={(u) => setDraft((d: any) => ({ ...d, videoUrl: u }))} />
-            </div>
-            <p className="text-xs text-slate-600">Up to 10 photos (resized automatically) and one video up to 40 MB. Keep videos short (under a minute).</p>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.show} onChange={(e) => setDraft({ ...draft, show: e.target.checked })} /> Show on portal</label>
-            <div className="flex gap-2"><button className={btnCls} disabled={saving || !draft.name.trim()} onClick={saveItem}>Save item</button>{draft._id && <button className="text-sm" onClick={() => setDraft(emptyItem)}>Cancel</button>}</div>
-          </div>
-          <div className="rounded-2xl bg-white p-4">
-            {items.length === 0 && <p className="text-sm text-slate-600">No items yet. Only items you add here and mark "Show on portal" are visible to customers.</p>}
+        <>
+          <GroupLabel right={items.length > 0 ? <span>{items.length}</span> : undefined}>Portal items</GroupLabel>
+          <Group>
+            {items.length === 0 && <EmptyNote text={'No items yet. Only items you add here and mark "Show on portal" are visible to customers.'} />}
             {items.map((i) => (
-              <div key={i._id} className="flex items-center gap-3 border-b border-slate-100 py-3 text-sm">
-                <div className="flex-1"><div>{i.name}</div><div className="text-xs text-slate-600">{catName(i.categoryId)} · {i.photos?.length || 0} photos</div></div>
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${i.show ? "bg-green-100 text-green-800" : "bg-slate-200 text-slate-700"}`}>{i.show ? "Shown" : "Hidden"}</span>
-                <button className="text-blue-700" onClick={() => setDraft({ ...emptyItem, ...i, item: i.item || "" })}>Edit</button>
-                <IconButton label="Remove portal item" tone="danger" layout="compact" onClick={() => removeItem(i._id)}><Trash2 size={16} /></IconButton>
-              </div>
+              <GroupRow key={i._id} onClick={() => openSheet({ kind: "item", item: { ...emptyItem, ...i, item: i.item || "" } })} chevron className="min-h-[64px] py-2">
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-lead font-medium text-ink">{i.name}</p>
+                    <p className="truncate text-caption text-mute">{catName(i.categoryId)} · {i.photos?.length || 0} photo{(i.photos?.length || 0) === 1 ? "" : "s"}</p>
+                  </div>
+                  <StatusChip tone={i.show ? "gain" : "draft"} small>{i.show ? "Shown" : "Hidden"}</StatusChip>
+                </div>
+              </GroupRow>
             ))}
-          </div>
-        </div>
+            <ActionRow icon={<PlusIcon size={20} />} label="Add portal item" onClick={() => openSheet({ kind: "item", item: { ...emptyItem } })} />
+          </Group>
+        </>
       )}
 
       {tab === "schemes" && (
-        <div className="space-y-3 rounded-2xl bg-white p-4">
-          {content.schemes.map((s: any, i: number) => (
-            <div key={s._id || i} className="space-y-2 border-b border-slate-100 pb-3">
-            <div className="grid gap-2 md:grid-cols-[2fr_3fr_1fr_1fr_auto_auto]">
-              <input aria-label="Scheme title" className={inputCls} placeholder="Title" value={s.title} onChange={(e) => setScheme(i, { title: e.target.value })} />
-              <input aria-label="Description" className={inputCls} placeholder="Description" value={s.description || ""} onChange={(e) => setScheme(i, { description: e.target.value })} />
-              <input aria-label="Starts" type="date" className={inputCls} value={toDateInput(s.startsAt)} onChange={(e) => setScheme(i, { startsAt: e.target.value })} />
-              <input aria-label="Ends" type="date" className={inputCls} value={toDateInput(s.endsAt)} onChange={(e) => setScheme(i, { endsAt: e.target.value })} />
-              <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={s.active !== false} onChange={(e) => setScheme(i, { active: e.target.checked })} /> Active</label>
-              <IconButton label="Delete scheme" tone="danger" layout="compact" onClick={() => setContent((c: any) => ({ ...c, schemes: c.schemes.filter((_: any, k: number) => k !== i) }))}><Trash2 size={16} /></IconButton>
-            </div>
-            <div className="grid gap-2 md:grid-cols-2">
-              <input aria-label="Scheme title in Hindi (optional)" lang="hi" className={inputCls} placeholder="Title in Hindi (optional)" value={s.titleHi || ""} onChange={(e) => setScheme(i, { titleHi: e.target.value })} />
-              <input aria-label="Description in Hindi (optional)" lang="hi" className={inputCls} placeholder="Description in Hindi (optional)" value={s.descriptionHi || ""} onChange={(e) => setScheme(i, { descriptionHi: e.target.value })} />
-            </div>
-            </div>
-          ))}
-          <div className="flex gap-2">
-            <button className={btnCls} onClick={() => setContent((c: any) => ({ ...c, schemes: [...c.schemes, { title: "", description: "", active: true }] }))}><Plus size={14} /> Add scheme</button>
-            <button className={btnCls} disabled={saving} onClick={saveContent}>Save</button>
-          </div>
-          <p className="text-xs text-slate-600">Customers see a scheme only while it is active and today falls between its start and end dates. {hiNote}</p>
-        </div>
+        <>
+          <GroupLabel right={content.schemes.length > 0 ? <span>{content.schemes.length}</span> : undefined}>Schemes</GroupLabel>
+          <Group>
+            {content.schemes.map((s: any, i: number) => {
+              const chip = schemeChip(s, today);
+              const dates = [s.startsAt && `from ${toDateInput(s.startsAt)}`, s.endsAt && `to ${toDateInput(s.endsAt)}`].filter(Boolean).join(" ");
+              return (
+                <GroupRow key={s._id || i} onClick={() => openSheet({ kind: "scheme", index: i })} chevron className="min-h-[64px] py-2">
+                  <div className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-lead font-medium text-ink">{s.title || "Untitled scheme"}</p>
+                      <p className="truncate text-caption text-mute">{dates || "No dates (always, while active)"}</p>
+                    </div>
+                    <StatusChip tone={chip.tone} small>{chip.label}</StatusChip>
+                  </div>
+                </GroupRow>
+              );
+            })}
+            <ActionRow icon={<PlusIcon size={20} />} label="Add scheme" onClick={() => openSheet({ kind: "scheme", index: null })} />
+          </Group>
+          <p className="mt-2 px-1 text-caption text-mute">Customers see a scheme only while it is active and today falls between its start and end dates. {HI_NOTE}</p>
+        </>
       )}
 
       {tab === "media" && (
-        <div className="space-y-3 rounded-2xl bg-white p-4">
-          <b className="text-sm">Home page headline</b>
-          <input aria-label="Headline" className={inputCls} maxLength={80} placeholder="Headline, e.g. your shop's tagline (optional)" value={content.heroTitle || ""} onChange={(e) => setContent({ ...content, heroTitle: e.target.value })} />
-          <input aria-label="Sub-headline" className={inputCls} maxLength={200} placeholder="One line under the headline (optional)" value={content.heroSubtitle || ""} onChange={(e) => setContent({ ...content, heroSubtitle: e.target.value })} />
-          <input aria-label="Headline in Hindi (optional)" lang="hi" className={inputCls} maxLength={120} placeholder="Headline in Hindi (optional)" value={content.heroTitleHi || ""} onChange={(e) => setContent({ ...content, heroTitleHi: e.target.value })} />
-          <input aria-label="Sub-headline in Hindi (optional)" lang="hi" className={inputCls} maxLength={300} placeholder="Sub-headline in Hindi (optional)" value={content.heroSubtitleHi || ""} onChange={(e) => setContent({ ...content, heroSubtitleHi: e.target.value })} />
-          <p className="text-xs text-slate-600">{hiNote}</p>
-          <b className="text-sm">Shop walkthrough video</b>
-          {content.heroVideoUrl && <video src={content.heroVideoUrl} controls preload="metadata" className="max-h-64 w-full rounded-xl bg-black" />}
-          <div className="flex flex-wrap items-center gap-2">
-            <PortalUploadButton label={content.heroVideoUrl ? "Replace video" : "Upload video"} accept="video/mp4,video/webm,video/quicktime" onUploaded={(u) => { setContent((c: any) => ({ ...c, heroVideoUrl: u[0] })); uploadedHint(); }} />
-            {content.heroVideoUrl && <button type="button" className="text-sm text-red-700" onClick={() => setContent({ ...content, heroVideoUrl: "" })}>Remove</button>}
-            <button className={btnCls} disabled={saving} onClick={saveContent}>Save</button>
-          </div>
-          <AddByLink placeholder="Or paste a video link (https)" onAdd={(u) => setContent((c: any) => ({ ...c, heroVideoUrl: u }))} />
-          <p className="text-xs text-slate-600">After uploading, press Save so customers see it. Videos up to 40 MB (MP4 recommended). Keep it short: the free plan allows about 1 GB of video viewing a month.</p>
-        </div>
+        <>
+          <GroupLabel>Home page headline</GroupLabel>
+          <Group className="space-y-4 p-4">
+            <Field label="Headline"><TextInput aria-label="Headline" maxLength={80} placeholder="e.g. your shop's tagline (optional)" value={content.heroTitle || ""} onChange={(e) => setContent({ ...content, heroTitle: e.target.value })} /></Field>
+            <Field label="Sub-headline"><TextInput aria-label="Sub-headline" maxLength={200} placeholder="One line under the headline (optional)" value={content.heroSubtitle || ""} onChange={(e) => setContent({ ...content, heroSubtitle: e.target.value })} /></Field>
+            <Field label="Headline in Hindi (optional)"><TextInput aria-label="Headline in Hindi (optional)" lang="hi" maxLength={120} value={content.heroTitleHi || ""} onChange={(e) => setContent({ ...content, heroTitleHi: e.target.value })} /></Field>
+            <Field label="Sub-headline in Hindi (optional)"><TextInput aria-label="Sub-headline in Hindi (optional)" lang="hi" maxLength={300} value={content.heroSubtitleHi || ""} onChange={(e) => setContent({ ...content, heroSubtitleHi: e.target.value })} /></Field>
+          </Group>
+          <p className="mt-2 px-1 text-caption text-mute">{HI_NOTE}</p>
+
+          <GroupLabel>Shop walkthrough video</GroupLabel>
+          <Group className="space-y-3 p-4">
+            {content.heroVideoUrl && <video src={content.heroVideoUrl} controls preload="metadata" className="max-h-64 w-full rounded-control bg-black" />}
+            <div className="flex flex-wrap items-center gap-2">
+              <PortalUploadButton label={content.heroVideoUrl ? "Replace video" : "Upload video"} accept="video/mp4,video/webm,video/quicktime" onUploaded={(u) => { setContent((c: any) => ({ ...c, heroVideoUrl: u[0] })); uploadedHint(); }} />
+              {content.heroVideoUrl && <TextButton tone="risk" onClick={() => setContent({ ...content, heroVideoUrl: "" })} className="text-[15px]">Remove</TextButton>}
+            </div>
+            <AddByLink placeholder="Or paste a video link (https)" onAdd={(u) => setContent((c: any) => ({ ...c, heroVideoUrl: u }))} />
+          </Group>
+          <p className="mt-2 px-1 text-caption text-mute">After uploading, press Save changes so customers see it. Videos up to 40 MB (MP4 recommended). Keep it short: the free plan allows about 1 GB of video viewing a month.</p>
+        </>
       )}
 
       {tab === "requests" && (
-        <div className="space-y-3">
+        <>
           {approved && (
-            <div className="space-y-2 rounded-2xl border border-green-200 bg-green-50 p-4 text-sm">
-              <div><b>PIN for {approved.name}: <span className="font-mono text-base">{approved.pin}</span></b>{approved.isNew && " (added to Customers)"}</div>
-              <p className="text-xs text-slate-600">WhatsApp should have opened with the message ready: just press Send there. If it did not open, use the button.</p>
-              <div className="flex items-center gap-3">
-                <a className={btnCls} href={approved.link} target="_blank" rel="noopener noreferrer">Open WhatsApp</a>
-                <button className="text-sm text-slate-600" onClick={() => setApproved(null)}>Close</button>
+            <Group className="mt-4 space-y-3 p-4">
+              <div>
+                <p className="text-caption text-mute">PIN for {approved.name}{approved.isNew && " (added to Customers)"}</p>
+                <p className="text-[40px] font-semibold leading-[48px] tracking-[0.3em] tabular-nums text-ink">{approved.pin}</p>
               </div>
-            </div>
+              <p className="text-caption text-mute">WhatsApp should have opened with the message ready: just press Send there. If it did not open, use the button.</p>
+              <a href={approved.link} target="_blank" rel="noopener noreferrer" className="flex h-[52px] w-full items-center justify-center rounded-[14px] bg-brand-500 text-[16px] font-semibold text-white transition active:scale-[0.985]">Open WhatsApp</a>
+              <TextButton tone="quiet" onClick={() => setApproved(null)} className="w-full">Close</TextButton>
+            </Group>
           )}
-          <div className="rounded-2xl bg-white p-4">
-            {requests.length === 0 && <p className="text-sm text-slate-600">No one is waiting. When someone taps "Request access" on your portal they appear here, and you get an alert.</p>}
+          <GroupLabel right={requests.length > 0 ? <span>{requests.length}</span> : undefined}>Waiting for a PIN</GroupLabel>
+          <Group>
+            {requests.length === 0 && <EmptyNote text={'No one is waiting. When someone taps "Request access" on your portal they appear here, and you get an alert.'} />}
             {requests.map((r) => (
-              <div key={r._id} className="flex flex-wrap items-center gap-3 border-b border-slate-100 py-3 text-sm last:border-b-0">
-                <div className="min-w-[200px] flex-1">
-                  <div className="font-medium">{r.name} <span className="font-normal text-slate-600">&middot; {r.phone}</span></div>
-                  {r.note && <div className="text-xs text-slate-600">&ldquo;{r.note}&rdquo;</div>}
-                  <div className="text-xs text-slate-500">{timeAgo(r.updatedAt)}{r.requestCount > 1 ? ` · asked ${r.requestCount} times` : ""}{r.lang === "hi" ? " · using Hindi" : ""}</div>
-                  {r.existingCustomer
-                    ? <div className="text-xs text-amber-700">Already a customer ({r.existingCustomer.name}). Approving gives a NEW PIN; the old PIN stops working.</div>
-                    : <div className="text-xs text-green-700">New person. Approving adds them to Customers.</div>}
+              <GroupRow key={r._id} className="py-3">
+                <div className="w-full min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-lead font-medium text-ink">{r.name}</p>
+                      <p className="text-caption text-mute">{r.phone}</p>
+                    </div>
+                    {r.existingCustomer ? <StatusChip tone="caution" small className="mt-0.5">Existing customer</StatusChip> : <StatusChip tone="gain" small className="mt-0.5">New person</StatusChip>}
+                  </div>
+                  {r.note && <p className="mt-1.5 break-words text-caption text-mute">“{r.note}”</p>}
+                  <p className="mt-1 text-caption text-mute">{timeAgo(r.updatedAt)}{r.requestCount > 1 ? ` · asked ${r.requestCount} times` : ""}{r.lang === "hi" ? " · using Hindi" : ""}</p>
+                  <p className={`mt-1 text-caption ${r.existingCustomer ? "text-warn-700" : "text-good-600"}`}>
+                    {r.existingCustomer ? `Already a customer (${r.existingCustomer.name}). Approving gives a NEW PIN; the old PIN stops working.` : "Approving adds them to Customers."}
+                  </p>
+                  <div className="mt-3 flex items-center gap-2">
+                    <PrimaryButton size="md" full={false} className="flex flex-1 items-center justify-center gap-2" disabled={busyId === r._id} onClick={() => approve(r)}>
+                      {busyId === r._id && <Loader2 className="animate-spin" size={16} aria-hidden="true" />}{r.existingCustomer ? "Send new PIN" : "Approve & send PIN"}
+                    </PrimaryButton>
+                    <TextButton tone="quiet" disabled={busyId === r._id} onClick={() => dismiss(r)} className="shrink-0 px-3">Dismiss</TextButton>
+                  </div>
                 </div>
-                <button className={btnCls} disabled={busyId === r._id} onClick={() => approve(r)}>
-                  {busyId === r._id && <Loader2 className="animate-spin" size={14} />}{r.existingCustomer ? "Send new PIN" : "Approve & send PIN"}
-                </button>
-                <button className="text-sm text-slate-600" disabled={busyId === r._id} onClick={() => dismiss(r)}>Dismiss</button>
-              </div>
+              </GroupRow>
             ))}
-          </div>
-          <p className="text-xs text-slate-600">Approving opens WhatsApp with the PIN message in the customer's language. Nothing is sent until you press Send.</p>
-        </div>
+          </Group>
+          <p className="mt-2 px-1 text-caption text-mute">Approving opens WhatsApp with the PIN message in the customer's language. Nothing is sent until you press Send.</p>
+        </>
       )}
 
       {tab === "whatsapp" && (
-        <div className="rounded-2xl bg-white p-4 text-sm">
-          Enquiries go to: <b>{settings.businessWhatsApp || "not set"}</b>
-          <p className="mt-2 text-xs text-slate-600">Change this number in Settings (Business WhatsApp).</p>
+        <>
+          <GroupLabel>Enquiries</GroupLabel>
+          <Group><DetailRow label="Enquiries go to">{settings.businessWhatsApp || "Not set"}</DetailRow></Group>
+          <p className="mt-2 px-1 text-caption text-mute">Change this number in Settings (Business WhatsApp).</p>
+        </>
+      )}
+
+      {SAVED_TABS.includes(tab) && (
+        <div className="mt-8">
+          {contentDirty && <p className="mb-2 px-1 text-center text-caption text-mute">You have changes that customers can't see yet.</p>}
+          <PrimaryButton disabled={!contentDirty || saving} onClick={saveContent}>{saving ? "Saving…" : "Save changes"}</PrimaryButton>
         </div>
+      )}
+
+      {sheet?.kind === "category" && (
+        <PortalCategorySheet
+          initial={sheet.index == null ? {} : content.categories[sheet.index]} index={sheet.index} count={content.categories.length}
+          onApply={(cat) => applyCategory(sheet.index, cat)} onDelete={() => sheet.index != null && deleteCategory(sheet.index)}
+          onMove={(d) => sheet.index != null && moveCat(sheet.index, d)} onUploaded={uploadedHint} onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet?.kind === "scheme" && (
+        <PortalSchemeSheet
+          initial={sheet.index == null ? {} : content.schemes[sheet.index]} isNew={sheet.index == null}
+          onApply={(s) => applyScheme(sheet.index, s)} onDelete={() => sheet.index != null && deleteScheme(sheet.index)} onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet?.kind === "item" && (
+        <PortalItemSheet
+          initial={sheet.item} inventory={inventory} categories={content.categories} saving={saving} error={error}
+          onSave={saveItem} onUploaded={uploadedHint} onClose={() => setSheet(null)}
+          onDelete={async () => { if (sheet.item._id && (await removeItem(sheet.item._id))) setSheet(null); }}
+        />
       )}
     </div>
   );

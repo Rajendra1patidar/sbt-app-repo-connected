@@ -1,8 +1,17 @@
 import { create } from "zustand";
-import { api } from "../lib/api";
+import { api, errorMessage, errorStatus } from "../lib/api";
+import type {
+  AppNotification, BillDocument, BulkAdjustmentResult, Challan, Contractor, Customer, CustomerInput, DeadStockRow,
+  DocType, DocumentBody, DocumentInput, Estimate, Expense, ExpenseInput, Godown, GodownInput, Id, Item, ItemInput, LabourSession,
+  ModalPayload, OrderBatchInput, OrderPaymentInput, Payment, PaymentInput, PaymentResult, PaymentSplitInput, Purchase,
+  PurchaseBatchInput, PurchaseInput, PurchasePaymentInput, ReorderSuggestion, ReturnLineInput, ScoreRule,
+  ScoreRuleInput, Settings, ShareInvoice, StockLineInput, TransferInput, UserRole, Vendor, VendorPaymentInput,
+} from "../types";
+import { isSentForApproval } from "../types";
 import { ITEM_CATEGORIES } from "../lib/constants";
 import { fmtMoney, fmtNum, today } from "../lib/format";
-import { enqueueOfflineAction, findQueuedAction, updateQueuedAction, cancelQueuedAction, whenOfflineQueueReady } from "../lib/offlineQueue";
+import { enqueueOfflineAction, findQueuedAction, updateQueuedAction, cancelQueuedAction, whenOfflineQueueReady, type OfflineActionType, type OfflinePayloads, type PlaceholderFor } from "../lib/offlineQueue";
+import { customerPayload } from "../lib/customerPayload";
 import { saveDataCache, loadDataCache } from "../lib/dataCache";
 import { currentAccountId } from "../lib/account";
 import { waitForServer } from "../lib/serverWake";
@@ -20,9 +29,9 @@ import { compressImage } from "../lib/imageCompress";
  * for new/rewritten views — call `useAppStore()` directly and skip the props
  * entirely. Both styles work against the same store.
  *
- * Deliberately kept loosely typed (mostly `any[]`), matching the rest of the
- * codebase's existing convention rather than introducing a parallel type
- * system as part of this refactor.
+ * Typed with the shared types in ../types (Customer, Item, Estimate, Payment ...). Server answers are
+ * typed in lib/api.ts, so a field that is misspelled here, or an answer that is not what the code
+ * expects, is a compile error rather than a surprise on a customer's phone.
  */
 
 // Pending optimistic-delete timers/undo closures. Not part of reactive state —
@@ -40,7 +49,7 @@ type Toast = { message: string; undo?: () => void; actionLabel?: string } | null
 type ConfirmDelete = { label: string; description?: string; title?: string; confirmLabel?: string; onConfirm: () => void } | null;
 
 // "Already exists" for a customer; when the match is in the archive, say how to get them back.
-const duplicateMessage = (c: any) => c?.archived
+const duplicateMessage = (c: Customer) => c.archived
   ? `${c.name} is already in your archive with this phone number. Restore them from Customers (Archived) instead of adding them again.`
   : "A customer with this name and phone number already exists";
 
@@ -56,31 +65,32 @@ interface AppState {
   // True while the saved copy is on screen and the (free-plan) server is still waking up.
   // The offline banner turns this into a "Waking the server" note. Never persisted.
   serverWaking: boolean;
-  settings: any;
-  customers: any[];
-  items: any[];
-  orders: any[];
-  estimates: any[];
-  challans: any[];
-  expenses: any[];
-  payments: any[];
-  labourSessions: any[];
+  settings: Settings;
+  customers: Customer[];
+  items: Item[];
+  /** Orders are Purchase documents with source "order" (see types/index.ts). */
+  orders: Purchase[];
+  estimates: Estimate[];
+  challans: Challan[];
+  expenses: Expense[];
+  payments: Payment[];
+  labourSessions: LabourSession[];
   labourWorkers: string[];
-  contractors: any[];
-  scoreRules: any[];
-  vendors: any[];
-  godowns: any[];
-  purchases: any[];
-  reorderSuggestions: any[];
-  deadStock: any[];
-  notifications: any[];
-  role: "owner" | "staff";
+  contractors: Contractor[];
+  scoreRules: ScoreRule[];
+  vendors: Vendor[];
+  godowns: Godown[];
+  purchases: Purchase[];
+  reorderSuggestions: ReorderSuggestion[];
+  deadStock: DeadStockRow[];
+  notifications: AppNotification[];
+  role: UserRole;
 
   // ---- ephemeral UI state ----
   toast: Toast;
-  modal: { type: string; payload?: any } | null;
+  modal: { type: string; payload?: ModalPayload } | null;
   confirmDeleteFor: ConfirmDelete;
-  shareInvoice: any;
+  shareInvoice: ShareInvoice | null;
   autoReminder: boolean;
 
   // Set once by InvoiceApp on mount so 401s anywhere in the store can sign the user out.
@@ -90,13 +100,13 @@ interface AppState {
   fetchAll: () => Promise<void>;
   showToast: (msg: string, opts?: { undo?: () => void; duration?: number; actionLabel?: string }) => void;
   clearToast: () => void;
-  openModal: (type: string, payload?: any) => void;
+  openModal: (type: string, payload?: ModalPayload) => void;
   closeModal: () => void;
   // title / confirmLabel let the same popup confirm something that is not a delete (e.g. archiving a customer).
   confirmThenDelete: (label: string, description: string | undefined, doDelete: () => void, opts?: { title?: string; confirmLabel?: string }) => void;
   cancelConfirmDelete: () => void;
   setAutoReminder: (v: boolean) => void;
-  setShareInvoice: (inv: any) => void;
+  setShareInvoice: (inv: ShareInvoice | null) => void;
   refreshReorderSuggestions: () => Promise<void>;
   fetchNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => void;
@@ -104,55 +114,61 @@ interface AppState {
   clearNotification: (id: string) => void;
   clearAllNotifications: () => void;
 
-  saveCustomer: (v: any) => Promise<any>;
-  quickAddCustomer: (v: any) => Promise<any>;
-  quickAddItem: (v: any) => Promise<any>;
+  saveCustomer: (v: CustomerInput) => Promise<Customer | undefined>;
+  quickAddCustomer: (v: CustomerInput) => Promise<Customer | null>;
+  quickAddItem: (v: ItemInput) => Promise<Item | null>;
   // Customers are archived, never deleted: removeCustomer archives, restoreCustomer brings them back.
   removeCustomer: (id: string) => void;
   restoreCustomer: (id: string) => Promise<void>;
   shareCustomerPortalAccess: (customerId: string) => Promise<void>;
-  saveItem: (v: any) => Promise<void>;
+  saveItem: (v: ItemInput) => Promise<void>;
   removeItem: (id: string) => void;
-  saveExpense: (v: any) => Promise<any>;
+  saveExpense: (v: ExpenseInput) => Promise<Expense | undefined>;
   removeExpense: (id: string) => void;
-  saveVendor: (v: any) => Promise<void>;
+  saveVendor: (v: Partial<Vendor>) => Promise<void>;
   removeVendor: (id: string) => void;
-  saveGodown: (v: any) => Promise<void>;
+  saveGodown: (v: GodownInput) => Promise<void>;
   removeGodown: (id: string) => void;
   setDefaultGodown: (id: string) => Promise<void>;
-  transferStock: (v: { itemId: string; fromGodownId: string; toGodownId: string; qty: number; qtyKg?: number }) => Promise<void>;
-  savePurchase: (v: any) => Promise<any>;
-  savePurchaseBatch: (v: any) => Promise<any>;
+  transferStock: (v: TransferInput) => Promise<void>;
+  savePurchase: (v: PurchaseInput) => Promise<Purchase | undefined>;
+  savePurchaseBatch: (v: PurchaseBatchInput) => Promise<Purchase[] | undefined>;
   removePurchase: (id: string) => void;
-  saveVendorPayment: (v: any) => Promise<void>;
-  savePurchasePayment: (v: any) => Promise<void>;
-  saveDocument: (type: string, v: any) => Promise<any>;
-  removeDoc: (type: string, id: string) => void;
+  saveVendorPayment: (v: VendorPaymentInput) => Promise<void>;
+  savePurchasePayment: (v: PurchasePaymentInput) => Promise<void>;
+  saveDocument: (type: DocType, v: DocumentInput) => Promise<BillDocument | undefined>;
+  removeDoc: (type: DocType, id: string) => void;
   restoreDoc: (id: string) => Promise<void>;
-  updateDocStatus: (type: string, id: string, s: string) => Promise<void>;
-  savePayment: (v: any) => Promise<any>;
-  savePaymentSplit: (v: { customerId: string; date?: string; method?: string; allocations: { invoiceId: string; amount: number }[]; advanceAmount?: number }) => Promise<void>;
-  saveReturn: (docId: string, lines: { itemId: string; qty: number }[]) => Promise<void>;
+  updateDocStatus: (type: DocType, id: string, s: string) => Promise<void>;
+  savePayment: (v: PaymentInput) => Promise<Payment | undefined>;
+  savePaymentSplit: (v: PaymentSplitInput) => Promise<void>;
+  saveReturn: (docId: string, lines: ReturnLineInput[]) => Promise<void>;
   saveDelivery: (docId: string, lines: { itemId: string; qty: number }[]) => Promise<void>;
   removePayment: (id: string) => void;
-  saveOrder: (v: any) => Promise<void>;
+  saveOrder: (v: OrderBatchInput) => Promise<void>;
   removeOrder: (id: string) => void;
-  payOrder: (order: any) => void;
-  saveOrderPayment: (v: any) => Promise<void>;
+  /** `itemName` is added by the Orders screen, which looks the item up; it is not stored on the order. */
+  payOrder: (order: Purchase & { itemName?: string }) => void;
+  saveOrderPayment: (v: OrderPaymentInput) => Promise<void>;
   attachOrderInvoice: (id: string, file: File) => Promise<void>;
   removeOrderInvoice: (id: string) => Promise<void>;
-  saveLabourSession: (v: any) => Promise<void>;
+  saveLabourSession: (v: Partial<LabourSession>) => Promise<void>;
   removeLabourSession: (id: string) => void;
   saveContractorPhone: (name: string, phone: string) => Promise<void>;
-  saveScoreRule: (v: any) => Promise<void>;
+  saveScoreRule: (v: ScoreRuleInput) => Promise<void>;
   removeScoreRule: (id: string) => void;
-  saveSettings: (s: any) => Promise<void>;
-  applyStockAdjustments: (lines: { itemId: string; newStock: number; newStockKg?: number; reason?: string }[], reason?: string, godownId?: string) => Promise<any>;
-  saveChallan: (v: any) => Promise<void>;
-  recordPaymentFor: (invoice: any) => void;
+  saveSettings: (s: Partial<Settings>) => Promise<void>;
+  applyStockAdjustments: (lines: StockLineInput[], reason?: string, godownId?: string) => Promise<BulkAdjustmentResult | null>;
+  saveChallan: (v: DocumentInput) => Promise<void>;
+  recordPaymentFor: (invoice: BillDocument) => void;
 }
 
-const docListKey = (type: string): "estimates" | "challans" => (type === "estimate" ? "estimates" : "challans");
+/** Estimates and challans are the same record kept in two lists; this applies a change to whichever list `key` names. */
+function withDocList(state: AppState, key: "estimates" | "challans", next: (list: BillDocument[]) => BillDocument[]): Partial<AppState> {
+  return key === "estimates" ? { estimates: next(state.estimates) } : { challans: next(state.challans) };
+}
+
+const docListKey = (type: DocType): "estimates" | "challans" => (type === "estimate" ? "estimates" : "challans");
 
 export const useAppStore = create<AppState>()((set, get) => ({
   loading: true,
@@ -278,13 +294,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
       // Anything still queued (not yet synced) must stay visible.
       const pending = withOfflinePending(get());
       if (Object.keys(pending).length) set(pending);
-    } catch (err: any) {
+    } catch (err) {
       clearTimeout(wakingTimer);
-      if (err?.status === 401) { set({ serverWaking: false }); get().onSignOut?.(); return; }
+      if (errorStatus(err) === 401) { set({ serverWaking: false }); get().onSignOut?.(); return; }
 
       // The server could not be reached (status 0: no signal, or the connection dropped while it
       // was waking) or its front door answered 502/503/504 while it starts up.
-      const serverDown = err?.status === 0 || err?.status === 502 || err?.status === 503 || err?.status === 504;
+      const serverDown = errorStatus(err) === 0 || errorStatus(err) === 502 || errorStatus(err) === 503 || errorStatus(err) === 504;
       if (serverDown) {
         if (!(!!account && shownForAccount === account)) {
           const [cached] = await Promise.all([loadDataCache(), whenOfflineQueueReady()]);
@@ -300,7 +316,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           // app refreshes by itself when the connection returns (lib/offlineSync.ts). Server asleep:
           // keep checking quietly and reload as soon as it answers.
           const asOf = get().offlineDataAsOf || (await loadDataCache())?.savedAt || new Date().toISOString();
-          const offline = err?.status === 0 && typeof navigator !== "undefined" && !navigator.onLine;
+          const offline = errorStatus(err) === 0 && typeof navigator !== "undefined" && !navigator.onLine;
           set({ loading: false, loadError: "", offlineDataAsOf: asOf, serverWaking: !offline });
           if (!offline && !retryingLoad) {
             retryingLoad = true;
@@ -316,7 +332,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           return;
         }
       }
-      set({ loadError: err?.message || "Failed to load your data", loading: false, serverWaking: false });
+      set({ loadError: errorMessage(err) || "Failed to load your data", loading: false, serverWaking: false });
     }
   },
 
@@ -384,23 +400,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   saveCustomer: async (v) => {
     const { customers, showToast, closeModal } = get();
-    const normName = (s: string) => (s || "").trim().toLowerCase();
-    const normPhone = (s: string) => (s || "").replace(/\D/g, "");
+    const normName = (s?: string) => (s || "").trim().toLowerCase();
+    const normPhone = (s?: string) => (s || "").replace(/\D/g, "");
     const duplicateOf = customers.find((c) => c.id !== v.id && normName(c.name) === normName(v.name) && normPhone(c.phone) === normPhone(v.phone));
     if (duplicateOf) { showToast(duplicateMessage(duplicateOf), { duration: duplicateOf.archived ? 7000 : undefined }); return; }
     try {
-      const { locationLat, locationLng, ...rest } = v;
-      const payload = {
-        ...rest,
-        ...(locationLat != null ? { lat: locationLat } : {}),
-        ...(locationLng != null ? { lng: locationLng } : {}),
-        // an empty field means "no limit", not a limit of 0 — Mongoose would
-        // otherwise cast "" to 0 and every future estimate would warn
-        ...("creditLimit" in v ? { creditLimit: v.creditLimit === "" || v.creditLimit == null ? null : Number(v.creditLimit) } : {}),
-      };
+      const payload = customerPayload(v);
       if (v.id) {
-        const { id, ...updateFields } = payload;
-        const doc = await api.customers.update(id, updateFields);
+        const id = v.id;
+        const doc = await api.customers.update(id, payload);
         set((state) => ({ customers: state.customers.map((x) => (x.id === id ? doc : x)) }));
         showToast("Customer updated");
         closeModal();
@@ -412,12 +420,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         closeModal();
         return doc;
       }
-    } catch (err: any) {
+    } catch (err) {
       // Editing an existing customer offline isn't supported (same reasoning
       // as estimates/documents — no way to safely apply a concurrent edit
       // without the server's current copy), so this only queues a brand-new
       // customer, same as quickAddOfflineCustomer below.
-      if (err?.status === 0 && !v.id) {
+      if (errorStatus(err) === 0 && !v.id) {
         const placeholder = await queueOfflineCustomer(set, v);
         if (!placeholder) return;
         showToast("You're offline — customer saved and will sync automatically once you're back online.");
@@ -434,17 +442,17 @@ export const useAppStore = create<AppState>()((set, get) => ({
   // and it hands the new customer straight back so the caller can select it.
   quickAddCustomer: async (v) => {
     const { customers, showToast } = get();
-    const normName = (s: string) => (s || "").trim().toLowerCase();
-    const normPhone = (s: string) => (s || "").replace(/\D/g, "");
+    const normName = (s?: string) => (s || "").trim().toLowerCase();
+    const normPhone = (s?: string) => (s || "").replace(/\D/g, "");
     const duplicateOf = customers.find((c) => normName(c.name) === normName(v.name) && normPhone(c.phone) === normPhone(v.phone));
     if (duplicateOf) { showToast(duplicateMessage(duplicateOf), { duration: duplicateOf.archived ? 7000 : undefined }); return null; }
     try {
-      const doc = await api.customers.create(v);
+      const doc = await api.customers.create(customerPayload(v));
       set((state) => ({ customers: [doc, ...state.customers] }));
       showToast("Customer added");
       return doc;
-    } catch (err: any) {
-      if (err?.status === 0) {
+    } catch (err) {
+      if (errorStatus(err) === 0) {
         // This is the important case for a sales person offline: without
         // this, hitting "+ New customer" mid-estimate for someone not
         // already in the list would dead-end the whole sale. The returned
@@ -467,7 +475,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   // new item straight back so the caller can drop it onto a line.
   quickAddItem: async (v) => {
     const { items, showToast, refreshReorderSuggestions } = get();
-    const normName = (s: string) => (s || "").trim().toLowerCase();
+    const normName = (s?: string) => (s || "").trim().toLowerCase();
     const isDuplicate = items.some((it) => !it.deleted && normName(it.name) === normName(v.name));
     if (isDuplicate) { showToast("An item with this name already exists"); return null; }
     try {
@@ -487,14 +495,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const c = customers.find((x) => x.id === id);
     const name = c?.name || "this customer";
     const owed = (estimates || [])
-      .filter((e: any) => !e.deleted && String(e.customerId) === String(id))
-      .reduce((sum: number, e: any) => sum + Math.max(0, Number(e.total || 0) - Number(e.amountPaid || 0)), 0);
+      .filter((e) => !e.deleted && String(e.customerId) === String(id))
+      .reduce((sum: number, e) => sum + Math.max(0, Number(e.total || 0) - Number(e.amountPaid || 0)), 0);
     const description =
       `${name} will be hidden from your customer list and when you pick a customer. Their bills, payments and history stay in your records, and you can bring them back from Customers, Archived.` +
       (owed > 0.005 ? ` They still owe ${fmtMoney(owed, "₹")}, which stays in Customer credit until they pay.` : "");
     get().confirmThenDelete(name, description, async () => {
       try {
-        const res: any = await api.customers.remove(id);
+        const res = await api.customers.remove(id);
         const archived = res?.customer || { ...c, archived: true };
         set((state) => ({ customers: state.customers.map((x) => (x.id === id ? { ...x, ...archived, id } : x)) }));
         get().showToast(`${name} archived`, { undo: () => { get().restoreCustomer(id); }, duration: 7000 });
@@ -504,7 +512,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   restoreCustomer: async (id) => {
     try {
-      const res: any = await api.customers.restore(id);
+      const res = await api.customers.restore(id);
       const restored = res?.customer || { archived: false };
       set((state) => ({ customers: state.customers.map((x) => (x.id === id ? { ...x, ...restored, id, archived: false } : x)) }));
       const name = get().customers.find((x) => x.id === id)?.name || "Customer";
@@ -517,7 +525,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   // and to reset/re-send it if they've forgotten it. Always returns a fresh PIN.
   shareCustomerPortalAccess: async (customerId) => {
     const { customers, showToast } = get();
-    const customer = customers.find((c: any) => c.id === customerId);
+    const customer = customers.find((c) => c.id === customerId);
     try {
       const { phone, pin } = await api.customers.regeneratePortalPin(customerId);
       const usePhone = phone || customer?.phone;
@@ -537,11 +545,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       set((state) => ({ challans: [doc, ...state.challans] }));
       showToast("Challan saved");
       closeModal();
-    } catch (err: any) {
+    } catch (err) {
       // status 0 = request never reached the server (see lib/api.ts) — that's
       // "we're offline", not a real rejection, so queue it for field staff
       // instead of losing the delivery challan they just filled out.
-      if (err?.status === 0) {
+      if (errorStatus(err) === 0) {
         if (!(await queueOrWarn("challan", v))) return;
         showToast("You're offline — challan saved and will sync automatically once you're back online.");
         closeModal();
@@ -553,7 +561,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   saveItem: async (v) => {
     const { items, showToast, closeModal, refreshReorderSuggestions } = get();
-    const normName = (s: string) => (s || "").trim().toLowerCase();
+    const normName = (s?: string) => (s || "").trim().toLowerCase();
     const isDuplicate = items.some((it) => it.id !== v.id && normName(it.name) === normName(v.name));
     if (isDuplicate) { showToast("An item with this name already exists"); return; }
     try {
@@ -611,7 +619,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   saveGodown: async (v) => {
     const { godowns, showToast, closeModal } = get();
-    const normName = (s: string) => (s || "").trim().toLowerCase();
+    const normName = (s?: string) => (s || "").trim().toLowerCase();
     const isDuplicate = godowns.some((g) => g.id !== v.id && normName(g.name) === normName(v.name));
     if (isDuplicate) { showToast("A godown with this name already exists"); return; }
     // The location field's map picker writes locationLat/locationLng
@@ -664,7 +672,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   savePurchase: async (v) => {
     const { showToast, closeModal, refreshReorderSuggestions } = get();
     try {
-      const { purchase, item } = await api.purchases.create({
+      const result = await api.purchases.create({
         vendorId: v.vendorId,
         itemId: v.itemId,
         qty: Number(v.qty),
@@ -674,6 +682,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
         amountPaid: v.amountPaid ? Number(v.amountPaid) : undefined,
         notes: v.notes,
       });
+      // Above the approval limit the server records nothing and sends the purchase to the owner instead.
+      if (isSentForApproval(result)) {
+        showToast(result.message, { duration: 8000 });
+        closeModal();
+        return;
+      }
+      const { purchase, item } = result;
       set((state) => ({
         // A manually-logged purchase (source:"manual") only ever belongs in
         // the Purchases list — unlike an order, it has no matching card in Orders.
@@ -696,10 +711,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
   savePurchaseBatch: async (v) => {
     const { showToast, closeModal, refreshReorderSuggestions } = get();
     try {
-      const created: any[] = [];
+      const created: Purchase[] = [];
+      let sentForApproval = 0;
+      let approvalMessage = "";
       let currentItems = get().items;
       for (const line of v.lines) {
-        const { purchase, item } = await api.purchases.create({
+        const result = await api.purchases.create({
           vendorId: v.vendorId,
           itemId: line.itemId,
           qty: Number(line.qty),
@@ -711,21 +728,26 @@ export const useAppStore = create<AppState>()((set, get) => ({
           notes: v.notes,
           godownId: line.godownId || v.godownId || undefined,
         });
+        // A line above the approval limit is sent to the owner instead of being recorded.
+        if (isSentForApproval(result)) { sentForApproval++; approvalMessage = result.message; continue; }
+        const { purchase, item } = result;
         created.push(purchase);
         if (item) currentItems = currentItems.map((x) => (x.id === item.id ? item : x));
       }
-      set({ purchases: [...created.slice().reverse(), ...get().purchases], items: currentItems });
-      showToast(created.length > 1 ? `${created.length} purchases recorded` : "Purchase recorded");
+      if (created.length) set({ purchases: [...created.slice().reverse(), ...get().purchases], items: currentItems });
+      if (sentForApproval && !created.length) showToast(approvalMessage, { duration: 8000 });
+      else if (sentForApproval) showToast(`${created.length} recorded, ${sentForApproval} sent to the owner for approval (above the limit)`, { duration: 8000 });
+      else showToast(created.length > 1 ? `${created.length} purchases recorded` : "Purchase recorded");
       closeModal();
-      refreshReorderSuggestions();
+      if (created.length) refreshReorderSuggestions();
       return created;
     } catch (err) { onApiError(get, err, "Failed to record purchase"); }
   },
 
   removePurchase: (id) => {
     const { purchases, items } = get();
-    const p = purchases.find((x: any) => x.id === id);
-    const itemName = p ? items.find((i: any) => i.id === p.itemId)?.name : undefined;
+    const p = purchases.find((x) => x.id === id);
+    const itemName = p ? items.find((i) => i.id === p.itemId)?.name : undefined;
     get().confirmThenDelete(
       itemName ? `purchase of ${itemName}` : "this purchase",
       "This reverses the ledger entries but does NOT adjust the item's stock quantity — adjust it manually afterward if needed.",
@@ -734,7 +756,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           await api.purchases.remove(id);
           // If this card originated from an order, drop it from the orders
           // array too once the delete has actually committed.
-          set((state) => ({ orders: state.orders.filter((o: any) => o.id !== id) }));
+          set((state) => ({ orders: state.orders.filter((o) => o.id !== id) }));
         });
       }
     );
@@ -777,24 +799,25 @@ export const useAppStore = create<AppState>()((set, get) => ({
   saveDocument: async (type, v) => {
     const { showToast, closeModal } = get();
     const key = docListKey(type);
-    let payload: any;
+    let payload: DocumentBody | undefined;
     try {
-      payload = { customerId: v.customerId, date: v.date, dueDate: v.dueDate, lines: v.lines, notes: v.notes, total: v.total };
+      const body: DocumentBody = { customerId: v.customerId, date: v.date, dueDate: v.dueDate, lines: v.lines, notes: v.notes, total: v.total };
+      payload = body;
       if (type === "estimate") {
-        payload.freightCost = v.freightCost || 0;
-        payload.labourCost = v.labourCost || 0;
-        payload.previousDue = v.previousDue || 0; // only non-zero when editing an OLD bill that carried one
-        payload.previousBalance = v.previousBalance || 0; // information for the printed bill, never part of the total
-        payload.contractorName = v.contractorName || "";
-        payload.destination = v.destination || "";
-        if (v.status) payload.status = v.status;
-        if (v.isAdvanceBooking) payload.isAdvanceBooking = true;
+        body.freightCost = v.freightCost || 0;
+        body.labourCost = v.labourCost || 0;
+        body.previousDue = v.previousDue || 0; // only non-zero when editing an OLD bill that carried one
+        body.previousBalance = v.previousBalance || 0; // information for the printed bill, never part of the total
+        body.contractorName = v.contractorName || "";
+        body.destination = v.destination || "";
+        if (v.status) body.status = v.status;
+        if (v.isAdvanceBooking) body.isAdvanceBooking = true;
       }
 
       if (v.id) {
-        payload.expectedUpdatedAt = v.updatedAt;
-        const { doc, lowStock, portalAccess } = await api.documents(type as any).update(v.id, payload);
-        set((state) => ({ [key]: state[key].map((x: any) => (x.id === v.id ? doc : x)) } as any));
+        body.expectedUpdatedAt = v.updatedAt;
+        const { doc, lowStock, portalAccess } = await api.documents(type).update(v.id, body);
+        set((state) => withDocList(state, key, (list) => list.map((x) => (x.id === v.id ? doc : x))));
 
         if (type === "estimate") {
           // editing an estimate can re-deduct/restock items server-side — pull fresh numbers
@@ -808,7 +831,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         if (portalAccess?.pin) {
           announcePortalAccess(get, doc, portalAccess);
         } else if (lowStock && lowStock.length > 0) {
-          showToast(`⚠️ Low stock: ${lowStock.map((i: any) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
+          showToast(`⚠️ Low stock: ${lowStock.map((i) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
         } else {
           showToast(`${doc.number} updated`);
         }
@@ -819,8 +842,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       // guards against the same submit landing twice (double-tap Save, or a retried
       // request after a slow/dropped response creating a duplicate document)
       const idempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const { doc, lowStock, portalAccess } = await api.documents(type as any).create(payload, idempotencyKey);
-      set((state) => ({ [key]: [doc, ...state[key]] } as any));
+      const { doc, lowStock, portalAccess } = await api.documents(type).create(body, idempotencyKey);
+      set((state) => withDocList(state, key, (list) => [doc, ...list]));
 
       let partialPaymentFailed = false;
       if (type === "estimate") {
@@ -853,7 +876,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         } else if (partialPaymentFailed) {
           showToast(`${doc.number} created, but the partial payment couldn't be recorded — add it from Payments.`);
         } else if (lowStock && lowStock.length > 0) {
-          showToast(`⚠️ Low stock: ${lowStock.map((i: any) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
+          showToast(`⚠️ Low stock: ${lowStock.map((i) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
         } else if (v.partialAmountPaid && Number(v.partialAmountPaid) > 0) {
           showToast(`${doc.number} created — partial payment recorded`);
         } else {
@@ -864,33 +887,33 @@ export const useAppStore = create<AppState>()((set, get) => ({
       }
       closeModal();
       return doc;
-    } catch (err: any) {
+    } catch (err) {
       // Offline branch is deliberately scoped to *creating* a brand-new
       // estimate — editing one offline is excluded: an edit can re-deduct
       // or restock items and carries an expectedUpdatedAt concurrency
       // check against the server's current copy, both of which assume
       // they're running against live data. Same reasoning that already
       // kept editing out of the Challan/Stock Take/Payment offline paths.
-      if (err?.status === 0 && type === "estimate" && v.id && payload) {
+      if (errorStatus(err) === 0 && type === "estimate" && v.id && payload) {
         const { expectedUpdatedAt, status: _ignoredStatus, ...fields } = payload;
         if (String(v.id).startsWith("offline-")) {
           // Not on the server yet: fold the edit into the queued "create" itself,
           // so it syncs once, with the final numbers.
-          const createAction = findQueuedAction((a) => a.type === "estimate" && a.payload?.placeholderId === v.id);
+          const createAction = findQueuedAction("estimate", (a) => a.payload?.placeholderId === v.id);
           if (!createAction) { showToast("This estimate has already synced — reopen it and try again."); return; }
-          updateQueuedAction(createAction.id, {
+          updateQueuedAction<"estimate">(createAction.id, {
             payload: { ...createAction.payload, payload: { ...createAction.payload.payload, ...fields } },
-            placeholder: { ...createAction.placeholder, ...pickEditableFields(fields) },
+            placeholder: createAction.placeholder && { ...createAction.placeholder, ...pickEditableFields(fields) },
           });
-          set((state) => ({ estimates: state.estimates.map((e: any) => (e.id === v.id ? { ...e, ...pickEditableFields(fields) } : e)) }));
+          set((state) => ({ estimates: state.estimates.map((e) => (e.id === v.id ? { ...e, ...pickEditableFields(fields) } : e)) }));
         } else {
           // Already on the server: queue one edit per estimate (a second offline
           // edit replaces the first, keeping the ORIGINAL version stamp so the
           // "changed elsewhere" check still compares against what was last synced).
-          const existing = findQueuedAction((a) => a.type === "estimateEdit" && a.payload?.id === v.id);
+          const existing = findQueuedAction("estimateEdit", (a) => a.payload?.id === v.id);
           if (existing) {
-            updateQueuedAction(existing.id, { payload: { id: v.id, payload: { ...payload, expectedUpdatedAt: existing.payload.payload?.expectedUpdatedAt } } });
-            set((state) => ({ estimates: state.estimates.map((e: any) => (e.id === v.id ? { ...e, _offlineApplied: (e._offlineApplied || []).filter((x: string) => x !== existing.id) } : e)) }));
+            updateQueuedAction<"estimateEdit">(existing.id, { payload: { id: existing.payload.id, payload: { ...payload, expectedUpdatedAt: existing.payload.payload?.expectedUpdatedAt } } });
+            set((state) => ({ estimates: state.estimates.map((e) => (e.id === v.id ? { ...e, _offlineApplied: (e._offlineApplied || []).filter((x) => x !== existing.id) } : e)) }));
           } else if (!(await queueOrWarn("estimateEdit", { id: v.id, payload }))) {
             return;
           }
@@ -900,18 +923,19 @@ export const useAppStore = create<AppState>()((set, get) => ({
         closeModal();
         return;
       }
-      if (err?.status === 0 && type === "estimate" && !v.id && payload) {
+      if (errorStatus(err) === 0 && type === "estimate" && !v.id && payload) {
         const idempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         const placeholderId = `offline-${idempotencyKey}`;
-        const placeholder = {
+        const placeholder: Estimate = {
           id: placeholderId,
+          type: "estimate",
           number: "Pending sync",
           customerId: v.customerId,
           date: v.date,
           dueDate: v.dueDate,
-          lines: v.lines,
+          lines: v.lines ?? [],
           notes: v.notes,
-          total: v.total,
+          total: v.total ?? 0,
           status: payload.status === "Paid" ? "Paid" : Number(v.partialAmountPaid || 0) > 0 ? "Partially Paid" : (payload.status || "Due"),
           amountPaid: payload.status === "Paid" ? Number(v.total || 0) : Number(v.partialAmountPaid || 0),
           contractorName: payload.contractorName,
@@ -948,15 +972,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
       // greyed out) with a Restore button available afterward — but deleting one
       // is still high-stakes (it can affect stock and payment history), so it
       // goes through the same confirm-first gate as Customers/Items/Payments.
-      const estimate = get().estimates.find((x: any) => x.id === id);
+      const estimate = get().estimates.find((x) => x.id === id);
       if (String(id).startsWith("offline-")) {
         get().confirmThenDelete(
           "this unsynced estimate",
           "It hasn't reached the server yet, so this simply discards it (along with any payments or returns you queued for it).",
           () => {
-            const createAction = findQueuedAction((a) => a.type === "estimate" && a.payload?.placeholderId === id);
+            const createAction = findQueuedAction("estimate", (a) => a.payload?.placeholderId === id);
             if (createAction) cancelQueuedAction(createAction.id);
-            set((state) => ({ estimates: state.estimates.filter((x: any) => x.id !== id) }));
+            set((state) => ({ estimates: state.estimates.filter((x) => x.id !== id) }));
             get().fetchAll();
             get().showToast("Unsynced estimate discarded");
           }
@@ -971,7 +995,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
             try {
               const result = await api.documents("estimate").remove(id);
               set((state) => ({
-                estimates: state.estimates.map((x: any) => (x.id === id ? result.doc : x)),
+                estimates: state.estimates.map((x) => (x.id === id ? result.doc ?? x : x)),
                 items: result.items || state.items,
               }));
               get().showToast("Estimate deleted");
@@ -983,18 +1007,18 @@ export const useAppStore = create<AppState>()((set, get) => ({
     }
 
     const list = get()[key];
-    scheduleDelete(set, get, "Challan", key, id, () => api.documents(type as any).remove(id), list);
+    scheduleDelete(set, get, "Challan", key, id, () => api.documents(type).remove(id), list);
   },
 
   restoreDoc: async (id) => {
     try {
       const result = await api.documents("estimate").restore(id);
       set((state) => ({
-        estimates: state.estimates.map((x: any) => (x.id === id ? result.doc : x)),
+        estimates: state.estimates.map((x) => (x.id === id ? result.doc : x)),
         items: result.items || state.items,
       }));
       if (result.lowStock && result.lowStock.length > 0) {
-        get().showToast(`⚠️ Low stock: ${result.lowStock.map((i: any) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
+        get().showToast(`⚠️ Low stock: ${result.lowStock.map((i) => `${i.name} (${fmtNum(i.stock)} left)`).join(", ")}`);
       } else {
         get().showToast(`${result.doc.number} restored`);
       }
@@ -1004,15 +1028,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
   updateDocStatus: async (type, id, s) => {
     const key = docListKey(type);
     try {
-      const doc = await api.documents(type as any).updateStatus(id, s);
-      set((state) => ({ [key]: state[key].map((x: any) => (x.id === id ? doc : x)) } as any));
+      const doc = await api.documents(type).updateStatus(id, s);
+      set((state) => withDocList(state, key, (list) => list.map((x) => (x.id === id ? doc : x))));
     } catch (err) { onApiError(get, err, "Failed to update status"); }
   },
 
   savePayment: async (v) => {
     const { showToast, closeModal } = get();
     try {
-      const { payment, invoice } = await api.payments.create(v);
+      const { payment, invoice } = await api.payments.create({ ...v, amount: Number(v.amount) });
       set((state) => ({
         payments: [payment, ...state.payments],
         estimates: invoice ? state.estimates.map((i) => (i.id === invoice.id ? invoice : i)) : state.estimates,
@@ -1027,8 +1051,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       showToast(toastMessage);
       closeModal();
       return payment;
-    } catch (err: any) {
-      if (err?.status === 0) {
+    } catch (err) {
+      if (errorStatus(err) === 0) {
         // Optimistic placeholder so the collection shows up in the Payments
         // list right away — a collector needs to see "yes, that's logged"
         // before walking into the next customer's shop with no signal.
@@ -1036,7 +1060,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         // full refresh after sync replaces it with the real record; doesn't
         // touch the estimate's due/paid status locally since that requires
         // the server's ledger logic — it'll catch up once synced.
-        const optimistic = {
+        const optimistic: Payment = {
           id: `offline-${Date.now()}`,
           ...v,
           amount: Number(v.amount),
@@ -1063,10 +1087,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const advanceAmount = Number(v.advanceAmount || 0);
     if (!allocations.length && advanceAmount <= 0) return;
 
-    const results: any[] = [];
+    const results: PaymentResult[] = [];
     const commit = () => {
       set((state) => {
-        const invoiceById: Record<string, any> = {};
+        const invoiceById: Record<string, BillDocument> = {};
         for (const r of results) if (r.invoice) invoiceById[r.invoice.id] = r.invoice;
         return {
           payments: [...results.map((r) => r.payment), ...state.payments],
@@ -1106,8 +1130,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
             : "Advance payment recorded"
       );
       closeModal();
-    } catch (err: any) {
-      if (err?.status === 0) {
+    } catch (err) {
+      if (errorStatus(err) === 0) {
         // Keep whatever already reached the server, queue the rest as ordinary payments.
         if (results.length) commit();
         const doneAllocs = Math.min(results.length, allocations.length);
@@ -1117,8 +1141,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           ...(advanceAmount > 0 && !advanceDone ? [{ amount: advanceAmount }] : []),
         ];
         for (const t of todo) {
-          const pv = { customerId: v.customerId, ...(t.invoiceId ? { invoiceId: t.invoiceId } : {}), amount: t.amount, date: v.date, method: v.method };
-          const ph = { id: `offline-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...pv, _offlinePending: true };
+          const pv: PaymentInput = { customerId: v.customerId, ...(t.invoiceId ? { invoiceId: t.invoiceId } : {}), amount: t.amount, date: v.date, method: v.method };
+          const ph: Payment = { id: `offline-pay-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...pv, amount: t.amount, _offlinePending: true };
           if (!(await queueOrWarn("payment", pv, ph))) return;
         }
         applyPending(set, get);
@@ -1149,8 +1173,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           : "Return recorded, stock updated"
       );
       closeModal();
-    } catch (err: any) {
-      if (err?.status === 0) {
+    } catch (err) {
+      if (errorStatus(err) === 0) {
         // `date` is fixed now so the return books on the day it really happened, not the sync day.
         if (!(await queueOrWarn("estimateReturn", { docId, lines, date: today() }))) return;
         applyPending(set, get);
@@ -1196,7 +1220,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   saveOrder: async (v) => {
     const { showToast, closeModal } = get();
     try {
-      const created: any[] = [];
+      const created: Purchase[] = [];
       let currentItems = get().items;
       let receivedCount = 0;
       for (const line of v.lines) {
@@ -1235,7 +1259,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // drop it from there too so the mirrored card disappears as well.
     scheduleDelete(set, get, "Order", "orders", id, async () => {
       await api.orders.remove(id);
-      set((state) => ({ purchases: state.purchases.filter((p: any) => p.id !== id) }));
+      set((state) => ({ purchases: state.purchases.filter((p) => p.id !== id) }));
     });
   },
 
@@ -1277,8 +1301,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       const compressed = await compressImage(file);
       const order = await api.orders.attachInvoice(id, compressed);
       set((state) => ({
-        orders: state.orders.map((o: any) => (o.id === order.id ? order : o)),
-        purchases: state.purchases.map((p: any) => (p.id === order.id ? order : p)),
+        orders: state.orders.map((o) => (o.id === order.id ? order : o)),
+        purchases: state.purchases.map((p) => (p.id === order.id ? order : p)),
       }));
       showToast("Invoice photo attached");
     } catch (err) { onApiError(get, err, "Failed to attach invoice photo"); }
@@ -1289,8 +1313,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     try {
       const order = await api.orders.removeInvoice(id);
       set((state) => ({
-        orders: state.orders.map((o: any) => (o.id === order.id ? order : o)),
-        purchases: state.purchases.map((p: any) => (p.id === order.id ? order : p)),
+        orders: state.orders.map((o) => (o.id === order.id ? order : o)),
+        purchases: state.purchases.map((p) => (p.id === order.id ? order : p)),
       }));
       showToast("Invoice photo removed");
     } catch (err) { onApiError(get, err, "Failed to remove invoice photo"); }
@@ -1354,7 +1378,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const { showToast, refreshReorderSuggestions } = get();
     try {
       const result = await api.stockAdjustments.bulk({ lines, reason, godownId });
-      const updatedById = new Map<string, any>();
+      const updatedById = new Map<string, Item>();
       for (const r of result.results) {
         if (r.ok && r.changed && r.item) updatedById.set(r.item.id, r.item);
       }
@@ -1370,8 +1394,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       );
       refreshReorderSuggestions();
       return result;
-    } catch (err: any) {
-      if (err?.status === 0) {
+    } catch (err) {
+      if (errorStatus(err) === 0) {
         if (!(await queueOrWarn("stockTake", { lines, reason, godownId }))) return null;
         // Reflect the counted stock locally right away — a godown manager
         // doing a physical count needs to see it take effect immediately,
@@ -1409,7 +1433,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
 }));
 
 /** Re-applies everything still queued onto the on-screen lists (see lib/offlineRehydrate.ts). */
-function applyPending(set: (p: any) => void, get: () => AppState) {
+function applyPending(set: SetState, get: () => AppState) {
   const pending = withOfflinePending(get());
   if (Object.keys(pending).length) set(pending);
 }
@@ -1420,7 +1444,7 @@ function applyPending(set: (p: any) => void, get: () => AppState) {
  * it was saved. Returns false in that case (caller should stop and leave the
  * form open).
  */
-async function queueOrWarn(type: Parameters<typeof enqueueOfflineAction>[0], payload: any, placeholder?: any): Promise<boolean> {
+async function queueOrWarn<K extends OfflineActionType>(type: K, payload: OfflinePayloads[K], placeholder?: PlaceholderFor<K>): Promise<boolean> {
   // Resolves only once the action is safely stored on the device (see lib/offlineQueue.ts).
   if (await enqueueOfflineAction(type, payload, placeholder)) return true;
   useAppStore.getState().showToast("Couldn't save offline — this device's storage is full. Free up space or reconnect, then try again.", { duration: 8000 });
@@ -1428,9 +1452,9 @@ async function queueOrWarn(type: Parameters<typeof enqueueOfflineAction>[0], pay
 }
 
 /** Shared 401-handling: if the API call failed because the token's gone, sign out; otherwise toast the error. */
-function onApiError(get: () => AppState, err: any, fallback: string) {
-  if (err?.status === 401) { get().onSignOut?.(); return; }
-  get().showToast(err?.message || fallback);
+function onApiError(get: () => AppState, err: unknown, fallback: string) {
+  if (errorStatus(err) === 401) { get().onSignOut?.(); return; }
+  get().showToast(errorMessage(err) || fallback);
 }
 
 /**
@@ -1440,9 +1464,9 @@ function onApiError(get: () => AppState, err: any, fallback: string) {
  * the owner. A longer-than-usual toast, plus a one-tap WhatsApp send so it doesn't
  * just get missed if the owner is mid-sale with a customer waiting.
  */
-export function announcePortalAccess(get: () => AppState, doc: any, portalAccess: { phone?: string; pin: string }) {
+export function announcePortalAccess(get: () => AppState, doc: BillDocument, portalAccess: { phone?: string; pin: string }) {
   const { showToast, customers } = get();
-  const customer = customers.find((c: any) => c.id === doc.customerId);
+  const customer = customers.find((c) => c.id === doc.customerId);
   const phone = portalAccess.phone || customer?.phone;
   const message = portalAccessMessage(customer?.name || "", portalAccess.pin);
 
@@ -1460,9 +1484,18 @@ export function announcePortalAccess(get: () => AppState, doc: any, portalAccess
  * so it's visible right away. See lib/offlineQueue.ts's remap mechanism for
  * how that temp id resolves to the real one once this customer syncs.
  */
-async function queueOfflineCustomer(set: (fn: (state: AppState) => Partial<AppState>) => void, v: any) {
+async function queueOfflineCustomer(set: SetState, v: CustomerInput): Promise<Customer | null> {
   const tempId = `offline-cust-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const placeholder = { id: tempId, ...v, _offlinePending: true };
+  const { id: _id, locationLat, locationLng, creditLimit, ...fields } = v;
+  const placeholder: Customer = {
+    ...fields,
+    name: v.name ?? "",
+    id: tempId,
+    ...(locationLat != null ? { lat: locationLat } : {}),
+    ...(locationLng != null ? { lng: locationLng } : {}),
+    ...(creditLimit != null && creditLimit !== "" ? { creditLimit: Number(creditLimit) } : {}),
+    _offlinePending: true,
+  };
   if (!(await queueOrWarn("customer", { payload: v, tempId }, placeholder))) return null;
   set((state) => ({ customers: [placeholder, ...state.customers] }));
   return placeholder;
@@ -1474,14 +1507,18 @@ async function queueOfflineCustomer(set: (fn: (state: AppState) => Partial<AppSt
  * elapses, unless the user taps Undo (which restores the item to its original position and cancels
  * the pending API call).
  */
+type SetState = (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void;
+/** The names of the store's lists of records (each item has an `id`). */
+type ListKey = { [K in keyof AppState]: AppState[K] extends { id: string }[] ? K : never }[keyof AppState];
+
 function scheduleDelete(
-  set: (partial: any) => void,
+  set: SetState,
   get: () => AppState,
   label: string,
-  listKey: keyof AppState,
+  listKey: ListKey,
   id: string,
-  commit: () => Promise<void>,
-  listOverride?: any[]
+  commit: () => Promise<unknown>,
+  listOverride?: { id: string }[]
 ) {
   // Staff can't delete anything (the server refuses). Say so up front instead of
   // hiding the row for five seconds and then bringing it back with an error.
@@ -1489,25 +1526,25 @@ function scheduleDelete(
     get().showToast(`Only the business owner can delete a ${label.toLowerCase()}.`);
     return;
   }
-  const list: any[] = listOverride ?? (get()[listKey] as any);
+  const list: { id: string }[] = listOverride ?? get()[listKey];
   const index = list.findIndex((x) => x.id === id);
   if (index === -1) return;
   const item = list[index];
   const key = `${label}-${id}-${Date.now()}`;
   const restore = () => {
-    set((state: any) => {
-      const copy = [...state[listKey]];
+    set((state) => {
+      const copy: { id: string }[] = [...state[listKey]];
       copy.splice(Math.min(index, copy.length), 0, item);
-      return { [listKey]: copy };
+      return { [listKey]: copy } as Partial<AppState>;
     });
   };
 
-  set((state: any) => ({ [listKey]: state[listKey].filter((x: any) => x.id !== id) }));
+  set((state) => ({ [listKey]: state[listKey].filter((x: { id: string }) => x.id !== id) } as Partial<AppState>));
 
   const timer = setTimeout(async () => {
     delete pendingDeletes[key];
     try { await commit(); }
-    catch (err: any) { restore(); onApiError(get, err, `Failed to delete ${label}`); }
+    catch (err) { restore(); onApiError(get, err, `Failed to delete ${label}`); }
   }, 5000);
 
   pendingDeletes[key] = () => { clearTimeout(timer); restore(); };

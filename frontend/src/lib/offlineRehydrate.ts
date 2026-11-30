@@ -1,3 +1,4 @@
+import type { Customer, DocumentReturn, Estimate, Id, Item, Payment } from "../types";
 import { getOfflineQueue, isUnresolvedOfflineId } from "./offlineQueue";
 
 /**
@@ -17,51 +18,65 @@ export const EDITABLE_ESTIMATE_FIELDS = [
   "freightCost", "labourCost", "previousDue", "previousBalance", "contractorName", "destination",
 ] as const;
 
-export function pickEditableFields(src: Record<string, any>) {
-  const out: Record<string, any> = {};
+export type EditableEstimateFields = Partial<Pick<Estimate, (typeof EDITABLE_ESTIMATE_FIELDS)[number]>>;
+
+export function pickEditableFields(src: EditableEstimateFields): EditableEstimateFields {
+  const out: Record<string, unknown> = {};
   for (const k of EDITABLE_ESTIMATE_FIELDS) if (k in src) out[k] = src[k];
-  return out;
+  return out as EditableEstimateFields;
 }
 
-const wasApplied = (doc: any, id: string) => (doc?._offlineApplied || []).includes(id);
-const markApplied = (doc: any, id: string) => ({ ...doc, _offlineApplied: [...(doc._offlineApplied || []), id], _offlinePending: true });
+/** The part of the store this reads: the four lists a queued action can change. */
+export interface RehydrateState {
+  customers: Customer[];
+  estimates: Estimate[];
+  payments: Payment[];
+  items: Item[];
+}
 
-export function applyOfflineQueue(state: any): Record<string, any> {
+const wasApplied = (doc: Estimate | undefined, id: string) => (doc?._offlineApplied || []).includes(id);
+const markApplied = (doc: Estimate, id: string): Estimate => ({ ...doc, _offlineApplied: [...(doc._offlineApplied || []), id], _offlinePending: true });
+
+export function applyOfflineQueue(state: RehydrateState): Partial<RehydrateState> {
   const queue = getOfflineQueue();
   if (!queue.length) return {};
   let { customers, estimates, payments, items } = state;
-  const out: Record<string, any> = {};
-  const has = (list: any[], id: string) => list.some((x: any) => x.id === id);
-  const patchEstimate = (id: string, fn: (e: any) => any) => {
-    estimates = estimates.map((e: any) => (e.id === id ? fn(e) : e));
+  const out: Partial<RehydrateState> = {};
+  const has = (list: { id: Id }[], id: Id) => list.some((x) => x.id === id);
+  const patchEstimate = (id: Id, fn: (e: Estimate) => Estimate) => {
+    estimates = estimates.map((e) => (e.id === id ? fn(e) : e));
     out.estimates = estimates;
   };
 
   for (const a of queue) {
-    const ph = a.placeholder;
     switch (a.type) {
-      case "customer":
+      case "customer": {
+        const ph = a.placeholder;
         if (ph && isUnresolvedOfflineId(ph.id) && !has(customers, ph.id)) {
           customers = [ph, ...customers];
           out.customers = customers;
         }
         break;
+      }
 
-      case "estimate":
+      case "estimate": {
+        const ph = a.placeholder;
         if (ph && isUnresolvedOfflineId(ph.id) && !has(estimates, ph.id)) {
           estimates = [ph, ...estimates];
           out.estimates = estimates;
         }
         break;
+      }
 
       case "payment": {
+        const ph = a.placeholder;
         if (ph && !has(payments, ph.id)) {
           payments = [ph, ...payments];
           out.payments = payments;
         }
         const invId = a.payload?.invoiceId;
-        const est = invId && estimates.find((e: any) => e.id === invId);
-        if (est && !wasApplied(est, a.id)) {
+        const est = invId ? estimates.find((e) => e.id === invId) : undefined;
+        if (invId && est && !wasApplied(est, a.id)) {
           // same rule the server uses: Paid when paid >= total, Partially Paid when > 0, else Due
           patchEstimate(invId, (e) => {
             const paid = Number(e.amountPaid || 0) + Number(a.payload?.amount || 0);
@@ -75,8 +90,8 @@ export function applyOfflineQueue(state: any): Record<string, any> {
 
       case "estimateEdit": {
         const id = a.payload?.id;
-        const est = id && estimates.find((e: any) => e.id === id);
-        if (est && !wasApplied(est, a.id)) {
+        const est = id ? estimates.find((e) => e.id === id) : undefined;
+        if (id && est && !wasApplied(est, a.id)) {
           // status/amountPaid are untouched, exactly like the server's edit — payments drive those
           patchEstimate(id, (e) => ({ ...markApplied(e, a.id), ...pickEditableFields(a.payload?.payload || {}) }));
         }
@@ -85,20 +100,20 @@ export function applyOfflineQueue(state: any): Record<string, any> {
 
       case "estimateReturn": {
         const id = a.payload?.docId;
-        const est = id && estimates.find((e: any) => e.id === id);
-        if (est && !wasApplied(est, a.id)) {
+        const est = id ? estimates.find((e) => e.id === id) : undefined;
+        if (id && est && !wasApplied(est, a.id)) {
           patchEstimate(id, (e) => {
             const soFar: Record<string, number> = {};
             for (const r of e.returns || []) soFar[r.itemId] = (soFar[r.itemId] || 0) + Number(r.qty || 0);
-            const added: any[] = [];
+            const added: DocumentReturn[] = [];
             for (const l of a.payload?.lines || []) {
               const qty = Number(l.qty || 0);
-              const line = (e.lines || []).find((x: any) => x.itemId === l.itemId);
+              const line = (e.lines || []).find((x) => x.itemId === l.itemId);
               if (qty <= 0 || !line) continue;
               const q = Math.min(qty, Number(line.qty || 0) - (soFar[l.itemId] || 0));
               if (q <= 0) continue;
               soFar[l.itemId] = (soFar[l.itemId] || 0) + q;
-              const it = items.find((i: any) => i.id === l.itemId);
+              const it = items.find((i) => i.id === l.itemId);
               added.push({
                 itemId: l.itemId, name: it?.name || "Item", qty: q, piecesQty: l.piecesQty,
                 rate: Number(line.rate || 0), amount: q * Number(line.rate || 0), date: a.payload?.date, _offlinePending: true,
@@ -113,8 +128,8 @@ export function applyOfflineQueue(state: any): Record<string, any> {
       }
 
       case "stockTake": {
-        const lines: any[] = a.payload?.lines || [];
-        items = items.map((it: any) => {
+        const lines = a.payload?.lines || [];
+        items = items.map((it) => {
           const line = lines.find((l) => l.itemId === it.id);
           return line ? { ...it, stock: line.newStock, stockKg: line.newStockKg ?? it.stockKg } : it;
         });

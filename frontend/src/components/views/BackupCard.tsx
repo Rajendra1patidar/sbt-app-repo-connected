@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { Download, Loader2, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, Loader2 } from "lucide-react";
 import { api } from "../../lib/api";
-import { Card } from "../common/UIPrimitives";
+import { ActionRow, DetailRow } from "../ui/blocks";
+import { Group, GroupLabel, GroupRow, StatusChip, TextButton, type ChipTone } from "../ui/kit";
 
 /* ---- Backups (owner only) ---- */
 
@@ -43,11 +44,11 @@ const JOB_LABELS: Record<string, string> = {
   retention: "Old-data clean-up",
 };
 
-const STATUS_TEXT: Record<RunStatus, { label: string; cls: string }> = {
-  ok: { label: "Done", cls: "text-good-700" },
-  skipped: { label: "Skipped", cls: "text-mute" },
-  running: { label: "Running", cls: "text-warn-700" },
-  error: { label: "Failed", cls: "text-bad-600" },
+const STATUS_CHIP: Record<RunStatus, { label: string; tone: ChipTone }> = {
+  ok: { label: "Done", tone: "gain" },
+  skipped: { label: "Skipped", tone: "neutral" },
+  running: { label: "Running", tone: "caution" },
+  error: { label: "Failed", tone: "risk" },
 };
 
 function when(iso?: string | null): string {
@@ -107,85 +108,84 @@ export function BackupCard() {
   const attempt = status?.lastBackupAttempt || null;
   const lastFailed = !!attempt && attempt.status === "error" && (!good || new Date(attempt.startedAt) > new Date(good.at));
 
-  return (
-    <Card className="space-y-3">
-      <div className="flex items-center gap-2">
-        <div className="w-8 h-8 rounded-lg bg-paper flex items-center justify-center">
-          <ShieldCheck size={14} aria-hidden="true" className="text-mute" />
-        </div>
-        <h3 className="text-sm font-bold text-ink">Backups</h3>
-      </div>
+  // One word for the state of the whole thing, next to the heading.
+  const headline: { tone: ChipTone; label: string } | null = !status ? null
+    : !status.ready ? { tone: "caution", label: "Not running" }
+    : lastFailed ? { tone: "risk", label: "Last attempt failed" }
+    : good ? { tone: "gain", label: "Working" }
+    : { tone: "draft", label: "No backup yet" };
 
-      {loadError && <p className="rounded-xl bg-bad-50 px-3 py-2 text-xs font-semibold text-bad-600">{loadError}</p>}
+  const details = [fmtSize(good?.sizeBytes), good?.totalDocs ? `${good.totalDocs.toLocaleString("en-IN")} records` : ""].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <GroupLabel right={headline ? <StatusChip tone={headline.tone} small>{headline.label}</StatusChip> : undefined}>Backups</GroupLabel>
+
+      {loadError && <p role="alert" className="mb-2 rounded-control bg-bad-50 px-3 py-2 text-caption text-bad-600">{loadError}</p>}
 
       {status && !status.ready && (
-        <p className="rounded-xl bg-warn-50 px-3 py-2 text-xs font-semibold text-warn-700">
+        <p className="mb-2 rounded-control bg-warn-50 px-3 py-2 text-caption text-warn-700">
           Backups are not running yet: {status.problem}. Fix this on Render (Environment tab), redeploy, then come back here.
         </p>
       )}
 
-      {status && status.ready && (
-        <div className="space-y-1 text-xs text-mute">
-          {good ? (
-            <p>
-              <span className="font-semibold text-ink">Last backup:</span> {when(good.at)}
-              {fmtSize(good.sizeBytes) ? `, ${fmtSize(good.sizeBytes)}` : ""}
-              {good.totalDocs ? `, ${good.totalDocs.toLocaleString("en-IN")} records` : ""}
-              {good.delivered.length ? `, sent by ${good.delivered.join(" and ")}` : ""}
-            </p>
-          ) : (
-            <p>No backup yet. The first one is made tonight with the other nightly jobs.</p>
-          )}
-          <p>Goes to: {whereItGoes(status.destinations)}.</p>
-        </div>
-      )}
-
       {lastFailed && attempt && (
-        <p className="rounded-xl bg-bad-50 px-3 py-2 text-xs font-semibold text-bad-600">
+        <p role="alert" className="mb-2 rounded-control bg-bad-50 px-3 py-2 text-caption text-bad-600">
           The last backup attempt ({when(attempt.startedAt)}) failed: {attempt.error || "unknown error"}
         </p>
       )}
 
-      <button
-        type="button"
-        onClick={runDownload}
-        disabled={downloading || (!!status && !status.ready)}
-        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-40"
-      >
-        {downloading ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <Download size={14} aria-hidden="true" />}
-        Download backup
-      </button>
-      <p className="text-xs text-mute">
+      <Group>
+        {status && status.ready && (
+          <>
+            {good ? (
+              <>
+                <DetailRow label="Last backup">{when(good.at)}</DetailRow>
+                {details && <DetailRow label="Size">{details}</DetailRow>}
+                {good.delivered.length > 0 && <DetailRow label="Sent by">{good.delivered.join(" and ")}</DetailRow>}
+              </>
+            ) : (
+              <p className="px-4 py-4 text-[15px] text-mute">No backup yet. The first one is made tonight with the other nightly jobs.</p>
+            )}
+            <DetailRow label="Goes to">{whereItGoes(status.destinations)}</DetailRow>
+          </>
+        )}
+        <ActionRow
+          icon={downloading ? <Loader2 size={20} aria-hidden="true" className="animate-spin" /> : <Download size={20} aria-hidden="true" />}
+          label="Download backup" disabled={downloading || (!!status && !status.ready)} onClick={runDownload}
+        />
+      </Group>
+      <p className="mt-2 px-1 text-caption text-mute">
         An encrypted file with everything in the app. You need your BACKUP_PASSPHRASE to open it (see BACKUPS.md in the repo).
       </p>
-      {downloadError && <p className="text-xs font-medium text-bad-600">{downloadError}</p>}
+      {downloadError && <p role="alert" className="mt-2 px-1 text-caption text-bad-600">{downloadError}</p>}
 
       {status && status.jobs.length > 0 && (
-        <div>
-          <button type="button" onClick={() => setShowJobs((v) => !v)} className="min-h-[44px] text-xs font-semibold text-brand-600">
-            {showJobs ? "Hide nightly jobs" : "Show nightly jobs"}
-          </button>
+        <>
+          <GroupLabel right={<TextButton onClick={() => setShowJobs((v) => !v)} className="!h-8 text-[14px]">{showJobs ? "Hide" : "Show"}</TextButton>}>Nightly jobs</GroupLabel>
           {showJobs && (
-            <ul className="mt-2 divide-y divide-line/60 rounded-xl border border-line text-xs">
+            <Group>
               {status.jobs.map((j) => {
-                const st = STATUS_TEXT[j.status] || STATUS_TEXT.skipped;
+                const st = STATUS_CHIP[j.status] || STATUS_CHIP.skipped;
                 return (
-                  <li key={j.job} className="flex items-start justify-between gap-3 px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-ink">{JOB_LABELS[j.job] || j.job}</p>
-                      <p className="truncate text-mute">{j.error || j.summary || "-"}</p>
+                  <GroupRow key={j.job} className="min-h-[60px] py-2">
+                    <div className="flex w-full min-w-0 items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[16px] font-medium text-ink">{JOB_LABELS[j.job] || j.job}</p>
+                        <p className="break-words text-caption text-mute">{j.error || j.summary || "-"}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <StatusChip tone={st.tone} small>{st.label}</StatusChip>
+                        <p className="text-caption text-mute">{when(j.startedAt)}</p>
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right">
-                      <p className={`font-semibold ${st.cls}`}>{st.label}</p>
-                      <p className="text-mute">{when(j.startedAt)}</p>
-                    </div>
-                  </li>
+                  </GroupRow>
                 );
               })}
-            </ul>
+            </Group>
           )}
-        </div>
+        </>
       )}
-    </Card>
+    </>
   );
 }

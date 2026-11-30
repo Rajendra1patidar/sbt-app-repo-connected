@@ -20,13 +20,13 @@ import { IconButton } from "../ui/kit";
 function describe(a: OfflineAction): string {
   const st = useAppStore.getState();
   const cur = st.settings?.currency;
-  const customer = (id?: string) => st.customers.find((c: any) => c.id === id)?.name || "a customer";
+  const customer = (id?: string) => st.customers.find((c) => c.id === id)?.name || "a customer";
   const estNo = (id?: string) => {
-    const e = st.estimates.find((x: any) => x.id === id);
+    const e = st.estimates.find((x) => x.id === id);
     return e && e.number && e.number !== "Pending sync" ? e.number : `an unsynced estimate for ${customer(e?.customerId)}`;
   };
   switch (a.type) {
-    case "estimate": return `New estimate for ${customer(a.payload?.payload?.customerId)} · ${fmtMoney(a.payload?.payload?.total, cur)}`;
+    case "estimate": return `New estimate for ${customer(a.payload?.payload?.customerId)} · ${fmtMoney(a.payload?.payload?.total ?? 0, cur)}`;
     case "estimateEdit": return `Edit to ${estNo(a.payload?.id)}`;
     case "payment": return a.payload?.invoiceId
       ? `Payment ${fmtMoney(a.payload?.amount, cur)} on ${estNo(a.payload.invoiceId)}`
@@ -35,7 +35,8 @@ function describe(a: OfflineAction): string {
     case "customer": return `New customer ${a.payload?.payload?.name || ""}`.trim();
     case "challan": return "Delivery challan";
     case "stockTake": return `Stock take (${(a.payload?.lines || []).length} items)`;
-    default: return a.type;
+    // A queued change from another version of the app could be a kind this one doesn't know.
+    default: return String((a as { type?: string }).type ?? "Queued change");
   }
 }
 

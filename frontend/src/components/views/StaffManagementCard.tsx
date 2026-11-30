@@ -1,19 +1,23 @@
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Trash2, Users } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { api } from "../../lib/api";
-import { Card } from "../common/UIPrimitives";
-import { IconButton } from "../ui/kit";
+import { confirm } from "../../lib/confirm";
+import { FieldBlock, FormSheet, ActionRow } from "../ui/blocks";
+import { PlusIcon, TrashIcon } from "../ui/icons";
+import { Avatar, Group, GroupLabel, GroupRow, IconButton, TextInput } from "../ui/kit";
 
-/* ---- Staff accounts: create/list/remove logins that share the owner's business data ---- */
+/* ---- Staff accounts: create/list/remove logins that share the owner's business data ----
+ * Adding a login is a task, so it opens as a sheet. Removing one deletes the login for good (no Undo
+ * toast), so it asks first. */
+
+const numOnly = (v: string) => v.replace(/\D/g, "").slice(0, 6);
 
 export function StaffManagementCard() {
   const [staff, setStaff] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [ownerOnly, setOwnerOnly] = useState(false); // true if a staff account is viewing this (backend blocks it)
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", email: "", pin: "" });
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,30 +28,14 @@ export function StaffManagementCard() {
       .finally(() => setLoading(false));
   }, []);
 
-  const numOnly = (v: string) => v.replace(/\D/g, "").slice(0, 6);
-
-  const addStaff = async () => {
+  const removeStaffAccount = async (m: any) => {
+    const who = m.name || m.email;
+    if (!(await confirm({ title: `Remove ${who}'s account?`, message: "Their login is deleted and can't be brought back. You can add a new one any time.", confirmLabel: "Remove", tone: "danger" }))) return;
     setError("");
-    if (!form.email.trim()) { setError("Email is required"); return; }
-    if (!/^\d{4,6}$/.test(form.pin)) { setError("PIN must be 4 to 6 digits"); return; }
-    setSaving(true);
+    setRemovingId(m.id);
     try {
-      const created = await api.staff.create({ email: form.email.trim(), pin: form.pin, name: form.name.trim() || undefined });
-      setStaff((s) => [...s, created]);
-      setForm({ name: "", email: "", pin: "" });
-      setAdding(false);
-    } catch (err: any) {
-      setError(err?.message || "Couldn't create that staff account");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const removeStaffAccount = async (id: string) => {
-    setRemovingId(id);
-    try {
-      await api.staff.remove(id);
-      setStaff((s) => s.filter((m) => m.id !== id));
+      await api.staff.remove(m.id);
+      setStaff((s) => s.filter((x) => x.id !== m.id));
     } catch (err: any) {
       setError(err?.message || "Couldn't remove that account");
     } finally {
@@ -59,97 +47,78 @@ export function StaffManagementCard() {
   // this just avoids showing them a form that would only 403.
   if (ownerOnly) {
     return (
-      <Card className="space-y-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-paper"><Users size={14} className="text-ink/70" /></div>
-          <h3 className="text-sm font-semibold text-ink">Staff accounts</h3>
-        </div>
-        <p className="text-xs text-faint">Only the business owner can manage staff accounts.</p>
-      </Card>
+      <>
+        <GroupLabel>Staff accounts</GroupLabel>
+        <p className="px-1 text-caption text-mute">Only the business owner can manage staff accounts.</p>
+      </>
     );
   }
 
   return (
-    <Card className="space-y-3">
-      <div className="flex items-center gap-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-paper"><Users size={14} className="text-ink/70" /></div>
-        <h3 className="text-sm font-semibold text-ink">Staff accounts</h3>
-      </div>
-      <p className="text-xs text-faint">
-        Staff log in on their own and see your business data, scoped the same way yours is. A large manual purchase
-        they create above your approval limit (below) waits for your review instead of going through right away.
+    <>
+      <GroupLabel right={!loading && staff.length > 0 ? <span>{staff.length}</span> : undefined}>Staff accounts</GroupLabel>
+      <p className="mb-2 px-1 text-caption text-mute">
+        Staff log in on their own and see your business data, scoped the same way yours is. A large manual purchase they create above your approval limit waits for your review instead of going through right away.
       </p>
-
-      {loading ? (
-        <p className="text-xs text-faint">Loading…</p>
-      ) : (
-        staff.length > 0 && (
-          <div className="space-y-1.5">
-            {staff.map((m) => (
-              <div key={m.id} className="flex items-center justify-between rounded-xl bg-paper px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-ink">{m.name || m.email}</p>
-                  <p className="truncate text-xs text-faint">{m.email}</p>
-                </div>
-                <IconButton
-                  label={`Remove ${m.name || m.email}'s account`} tone="faint" layout="compact"
-                  onClick={() => removeStaffAccount(m.id)}
-                  disabled={removingId === m.id}
-                >
-                  {removingId === m.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                </IconButton>
+      {error && <p role="alert" className="mb-2 rounded-control bg-bad-50 px-3 py-2 text-caption text-bad-600">{error}</p>}
+      <Group>
+        {loading ? (
+          <p className="px-4 py-5 text-center text-[15px] text-mute">Loading…</p>
+        ) : staff.map((m) => (
+          <GroupRow key={m.id} className="min-h-[60px] py-2">
+            <div className="flex w-full min-w-0 items-center gap-3">
+              <Avatar name={m.name || m.email} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[16px] font-medium text-ink">{m.name || m.email}</p>
+                {m.name && <p className="truncate text-caption text-mute">{m.email}</p>}
               </div>
-            ))}
-          </div>
-        )
-      )}
+              <IconButton label={`Remove ${m.name || m.email}'s account`} tone="danger" onClick={() => removeStaffAccount(m)} disabled={removingId === m.id}>
+                {removingId === m.id ? <Loader2 size={18} className="animate-spin" /> : <TrashIcon size={20} />}
+              </IconButton>
+            </div>
+          </GroupRow>
+        ))}
+        {!loading && <ActionRow icon={<PlusIcon size={20} />} label="Add staff account" onClick={() => { setError(""); setAdding(true); }} />}
+      </Group>
+      {adding && <AddStaffSheet onClose={() => setAdding(false)} onCreated={(created) => { setStaff((s) => [...s, created]); setAdding(false); }} />}
+    </>
+  );
+}
 
-      {error && <p className="rounded-xl bg-bad-50 px-3 py-2 text-xs font-semibold text-bad-600">{error}</p>}
+function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated: (m: any) => void }) {
+  const [form, setForm] = useState({ name: "", email: "", pin: "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const dirty = !!(form.name || form.email || form.pin);
 
-      {adding ? (
-        <div className="space-y-2">
-          <input
-            value={form.name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-            placeholder="Name (optional)"
-            className="w-full rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-          <input
-            value={form.email}
-            onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-            placeholder="Email"
-            type="email"
-            className="w-full rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-          <input
-            value={form.pin}
-            onChange={(e) => setForm((f) => ({ ...f, pin: numOnly(e.target.value) }))}
-            placeholder="4-6 digit PIN"
-            inputMode="numeric"
-            type="password"
-            className="w-full rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-          <div className="flex gap-2">
-            <button onClick={() => { setAdding(false); setError(""); }} className="flex-1 rounded-xl border border-line py-2 text-sm text-mute">
-              Cancel
-            </button>
-            <button
-              onClick={addStaff}
-              disabled={saving}
-              className="flex-1 rounded-xl bg-brand-500 py-2 text-sm font-semibold text-white disabled:opacity-40"
-            >
-              {saving ? <Loader2 size={14} className="mx-auto animate-spin" /> : "Add"}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button
-          onClick={() => setAdding(true)}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-line py-2.5 text-sm font-semibold text-ink/80 transition hover:bg-paper"
-        >
-          <Plus size={14} /> Add staff account
-        </button>
-      )}
-    </Card>
+  const save = async () => {
+    setError("");
+    if (!form.email.trim()) { setError("Email is required"); return; }
+    if (!/^\d{4,6}$/.test(form.pin)) { setError("PIN must be 4 to 6 digits"); return; }
+    setSaving(true);
+    try {
+      const created = await api.staff.create({ email: form.email.trim(), pin: form.pin, name: form.name.trim() || undefined });
+      onCreated(created);
+    } catch (err: any) {
+      setError(err?.message || "Couldn't create that staff account");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <FormSheet title="New staff account" onClose={onClose} dirty={dirty} onSave={save} canSave={!!form.email.trim() && form.pin.length >= 4} saving={saving} saveLabel="Add account">
+      <div className="space-y-4">
+        {error && <p role="alert" className="rounded-control bg-bad-50 px-3 py-2 text-caption text-bad-600">{error}</p>}
+        <FieldBlock label="Name (optional)">
+          <TextInput value={form.name} placeholder="e.g. Suresh" autoFocus onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+        </FieldBlock>
+        <FieldBlock label="Email">
+          <TextInput type="email" value={form.email} placeholder="name@example.com" autoCapitalize="none" autoCorrect="off" onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+        </FieldBlock>
+        <FieldBlock label="PIN (4 to 6 digits)">
+          <TextInput type="password" inputMode="numeric" autoComplete="off" value={form.pin} placeholder="••••" onChange={(e) => setForm((f) => ({ ...f, pin: numOnly(e.target.value) }))} />
+        </FieldBlock>
+      </div>
+    </FormSheet>
   );
 }

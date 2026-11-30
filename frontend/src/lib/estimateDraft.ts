@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ESTIMATE_DRAFT_KEY } from "./account";
+import type { InvoiceLine } from "../types";
 
 const DRAFT_EVENT = "sbt-estimate-draft";
 const announce = () => { try { window.dispatchEvent(new Event(DRAFT_EVENT)); } catch { /* ignore */ } };
@@ -13,7 +14,7 @@ export interface EstimateDraft {
   customerId: string;
   date: string;
   dueDate: string;
-  lines: any[];
+  lines: Partial<InvoiceLine>[];
   freight: string;
   labour: string;
   contractorName: string;

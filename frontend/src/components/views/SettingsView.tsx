@@ -1,16 +1,24 @@
-import React, { useState } from "react";
-import { Phone, Plus, X, Download, Loader2, ShieldCheck, Wallet } from "lucide-react";
-import { Card, PillButton } from "../common/UIPrimitives";
+import { useState } from "react";
+import { Download, Loader2 } from "lucide-react";
 import { ChangePinCard } from "./ChangePinCard";
 import { StaffManagementCard } from "./StaffManagementCard";
 import { BackupCard } from "./BackupCard";
-import { WHATSAPP_GREEN, ITEM_CATEGORIES, ITEM_BRANDS } from "../../lib/constants";
+import { ITEM_CATEGORIES, ITEM_BRANDS } from "../../lib/constants";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../store/useAppStore";
+import { ActionRow, SelectInput } from "../ui/blocks";
+import { CloseIcon, PlusIcon } from "../ui/icons";
+import { Field, Group, GroupLabel, IconButton, PrimaryButton, SecondaryButton, TextInput } from "../ui/kit";
 
-import { IconButton } from "../ui/kit";
-// A staff login can read what the app needs from Settings but can't change any of
-// it (the server refuses too) - all they get here is their own PIN.
+/* ---- Settings ----
+ * One page and one Save button, in grouped sections: the business, item categories and brands, WhatsApp,
+ * UPI, the staff approval limit, staff accounts, export, backups and the PIN. Everything you type waits for
+ * "Save changes" at the bottom; staff accounts, export, backups and the PIN act on their own. A staff
+ * login can read what the app needs from Settings but can't change any of it (the server refuses too) -
+ * all they get here is their own PIN. */
+
+const stable = (v: any): string => JSON.stringify(v, (_k, val) => (val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b))) : val));
+
 export function SettingsView(props: any) {
   const role = useAppStore((s) => s.role);
   return role === "staff" ? <StaffSettingsView /> : <OwnerSettingsView {...props} />;
@@ -18,24 +26,54 @@ export function SettingsView(props: any) {
 
 function StaffSettingsView() {
   return (
-    <div className="space-y-4 px-5 pb-28">
-      <Card className="space-y-1">
-        <h3 className="text-sm font-semibold text-ink">Settings</h3>
-        <p className="text-xs text-mute">Only the business owner can change settings. You can change your own PIN below.</p>
-      </Card>
+    <div className="px-5 pb-28 md:pb-12">
+      <p className="mt-3 px-1 text-caption text-mute">Only the business owner can change settings. You can change your own PIN below.</p>
       <ChangePinCard />
     </div>
   );
 }
 
+/** A list of names you can remove, plus a box to add one (item categories, item brands). */
+function TagList({ title, note, names, kind, onAdd, onRemove }: { title: string; note: string; names: string[]; kind: string; onAdd: (name: string) => void; onRemove: (name: string) => void }) {
+  const [value, setValue] = useState("");
+  const add = () => {
+    const name = value.trim();
+    if (!name) return;
+    onAdd(name);
+    setValue("");
+  };
+  return (
+    <>
+      <GroupLabel>{title}</GroupLabel>
+      <p className="mb-2 px-1 text-caption text-mute">{note}</p>
+      <Group className="p-4">
+        <div className="flex flex-wrap gap-2">
+          {names.map((n) => (
+            <span key={n} className="inline-flex h-9 items-center gap-0.5 rounded-full bg-paper pl-3.5 pr-1 text-[14px] font-medium text-ink">
+              {n}
+              <IconButton label={`Remove ${kind} ${n}`} layout="compact" onClick={() => onRemove(n)}><CloseIcon size={14} /></IconButton>
+            </span>
+          ))}
+        </div>
+        <div className="mt-3 flex gap-2">
+          <TextInput value={value} aria-label={`New ${kind} name`} placeholder={`New ${kind} name`} className="min-w-0 flex-1"
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+          <SecondaryButton size="md" full={false} className="flex shrink-0 items-center gap-1 px-4" disabled={!value.trim()} onClick={add}><PlusIcon size={16} /> Add</SecondaryButton>
+        </div>
+      </Group>
+    </>
+  );
+}
+
 function OwnerSettingsView({ settings, setSettings }: any) {
-  const [local, setLocal] = useState({ itemCategories: ITEM_CATEGORIES, itemBrands: ITEM_BRANDS, ...settings });
-  const [newCategory, setNewCategory] = useState("");
-  const [newBrand, setNewBrand] = useState("");
+  const withDefaults = (st: any) => ({ itemCategories: ITEM_CATEGORIES, itemBrands: ITEM_BRANDS, ...st });
+  const [local, setLocal] = useState(() => withDefaults(settings));
   const [exporting, setExporting] = useState<"json" | "excel" | null>(null);
   const [exportError, setExportError] = useState("");
   const set = (k: string, v: any) => setLocal((s: any) => ({ ...s, [k]: v }));
-  const dirty = JSON.stringify(local) !== JSON.stringify(settings);
+  // Different from what is saved (a missing category/brand list counts as the defaults), whatever order the keys are in.
+  const dirty = stable(local) !== stable(withDefaults(settings));
 
   const runExport = async (format: "json" | "excel") => {
     setExportError("");
@@ -51,152 +89,85 @@ function OwnerSettingsView({ settings, setSettings }: any) {
   };
 
   const categories: string[] = local.itemCategories?.length ? local.itemCategories : ITEM_CATEGORIES;
-  const addCategory = () => {
-    const name = newCategory.trim();
-    if (!name || categories.some((c) => c.toLowerCase() === name.toLowerCase())) return;
-    set("itemCategories", [...categories, name]);
-    setNewCategory("");
-  };
+  const addCategory = (name: string) => { if (!categories.some((c) => c.toLowerCase() === name.toLowerCase())) set("itemCategories", [...categories, name]); };
   const removeCategory = (name: string) => set("itemCategories", categories.filter((c) => c !== name));
 
   const brands: string[] = local.itemBrands?.length ? local.itemBrands : ITEM_BRANDS;
-  const addBrand = () => {
-    const name = newBrand.trim();
-    if (!name || brands.some((b) => b.toLowerCase() === name.toLowerCase())) return;
-    set("itemBrands", [...brands, name]);
-    setNewBrand("");
-  };
+  const addBrand = (name: string) => { if (!brands.some((b) => b.toLowerCase() === name.toLowerCase())) set("itemBrands", [...brands, name]); };
   const removeBrand = (name: string) => set("itemBrands", brands.filter((b) => b !== name));
 
+  const exportIcon = (format: "json" | "excel") => (exporting === format ? <Loader2 size={20} aria-hidden="true" className="animate-spin" /> : <Download size={20} aria-hidden="true" />);
+
   return (
-    <div className="space-y-4 px-5 pb-28">
-      <Card className="space-y-4">
-        {[["orgName","Organization name","Acme Ltd."],["ownerName","Your name",""],["email","Address / Email","Address or email"]].map(([k,l,p]) => (
-          <div key={k}><label className="mb-1 block text-xs font-semibold text-mute">{l}</label>
-          <input value={(local as any)[k]} onChange={(e) => set(k, e.target.value)} placeholder={p} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" /></div>
-        ))}
-        <div><label className="mb-1 block text-xs font-semibold text-mute">Currency symbol</label>
-        <select value={local.currency} onChange={(e) => set("currency", e.target.value)} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm">
-          {["₹","$","€","£"].map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
-      </Card>
-      <Card className="space-y-3">
-        <h3 className="text-sm font-semibold text-ink">Item categories</h3>
-        <p className="text-xs text-faint">Used across Items, Orders and Inventory. Removing a category here won't change items already tagged with it.</p>
-        <div className="flex flex-wrap gap-2">
-          {categories.map((c) => (
-            <span key={c} className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3 py-1.5 text-xs font-semibold text-ink/70">
-              {c}
-              <IconButton label={`Remove category ${c}`} tone="faint" layout="inline" className="-my-1 -mr-1.5" onClick={() => removeCategory(c)}><X size={12} /></IconButton>
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            value={newCategory}
-            onChange={(e) => setNewCategory(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCategory(); } }}
-            placeholder="New category name"
-            className="flex-1 rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-          <button type="button" onClick={addCategory} disabled={!newCategory.trim()}
-            className="inline-flex items-center gap-1 rounded-xl bg-brand-500 px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-40">
-            <Plus size={14} /> Add
-          </button>
-        </div>
-      </Card>
-      <Card className="space-y-3">
-        <h3 className="text-sm font-semibold text-ink">Item brands</h3>
-        <p className="text-xs text-faint">Used to filter and tag items on the Items page. Removing a brand here won't change items already tagged with it.</p>
-        <div className="flex flex-wrap gap-2">
-          {brands.map((b) => (
-            <span key={b} className="inline-flex items-center gap-1.5 rounded-full bg-paper px-3 py-1.5 text-xs font-semibold text-ink/70">
-              {b}
-              <IconButton label={`Remove brand ${b}`} tone="faint" layout="inline" className="-my-1 -mr-1.5" onClick={() => removeBrand(b)}><X size={12} /></IconButton>
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            value={newBrand}
-            onChange={(e) => setNewBrand(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addBrand(); } }}
-            placeholder="New brand name"
-            className="flex-1 rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-          <button type="button" onClick={addBrand} disabled={!newBrand.trim()}
-            className="inline-flex items-center gap-1 rounded-xl bg-brand-500 px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-40">
-            <Plus size={14} /> Add
-          </button>
-        </div>
-      </Card>
-      <Card className="space-y-3">
-        <div className="flex items-center gap-2"><Phone size={16} style={{ color: WHATSAPP_GREEN }} /><h3 className="text-sm font-semibold text-ink">WhatsApp integration</h3></div>
-        <div><label className="mb-1 block text-xs font-semibold text-mute">Business WhatsApp number (with country code)</label>
-        <input value={local.businessWhatsApp} onChange={(e) => set("businessWhatsApp", e.target.value)} placeholder="+91 98765 43210" className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" /></div>
-      </Card>
-      <Card className="space-y-3">
-        <div className="flex items-center gap-2"><Wallet size={16} className="text-brand-600" /><h3 className="text-sm font-semibold text-ink">UPI payments (customer portal)</h3></div>
-        <p className="text-xs text-faint">
-          Customers who owe money see a "Pay now" button on your portal. It opens GPay or PhonePe with the amount filled in, and the
-          payment goes straight to this UPI ID. Leave it empty to hide the button.
-        </p>
-        <div><label className="mb-1 block text-xs font-semibold text-mute">Shop UPI ID</label>
-        <input value={local.upiId || ""} onChange={(e) => set("upiId", e.target.value.trim())} placeholder="shopname@okicici" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="w-full rounded-xl border border-line px-3 py-2.5 text-sm" /></div>
-        <p className="text-xs text-faint">
-          A business (merchant) UPI ID works best. Test it once with ₹1 from your own phone. Payments are not added to the app by themselves:
-          when money arrives, record it in Payments as you do today.
-        </p>
-      </Card>
-      <Card className="space-y-3">
-        <div className="flex items-center gap-2"><ShieldCheck size={16} className="text-brand-600" /><h3 className="text-sm font-semibold text-ink">Staff approval limit</h3></div>
-        <p className="text-xs text-faint">
-          A manual purchase a staff member creates above this amount waits for your approval instead of going through
-          right away. Set to 0 to turn this off — your own purchases are never gated, regardless of this setting.
-        </p>
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-mute">Approval limit ({local.currency || "₹"})</label>
-          <input
-            type="number"
-            min={0}
-            value={local.approvalThreshold ?? 0}
-            onChange={(e) => set("approvalThreshold", Number(e.target.value))}
-            placeholder="0 = disabled"
-            className="w-full rounded-xl border border-line px-3 py-2.5 text-sm"
-          />
-        </div>
-      </Card>
+    <div className="px-5 pb-28 md:pb-12">
+      <GroupLabel>Business</GroupLabel>
+      <Group className="space-y-4 p-4">
+        <Field label="Organization name"><TextInput value={local.orgName || ""} placeholder="Acme Ltd." onChange={(e) => set("orgName", e.target.value)} /></Field>
+        <Field label="Your name"><TextInput value={local.ownerName || ""} onChange={(e) => set("ownerName", e.target.value)} /></Field>
+        <Field label="Address / Email"><TextInput value={local.email || ""} placeholder="Address or email" onChange={(e) => set("email", e.target.value)} /></Field>
+        <Field label="Currency symbol">
+          <SelectInput value={local.currency} onChange={(e) => set("currency", e.target.value)}>
+            {["₹", "$", "€", "£"].map((c) => <option key={c} value={c}>{c}</option>)}
+          </SelectInput>
+        </Field>
+      </Group>
+
+      <TagList title="Item categories" kind="category" names={categories} onAdd={addCategory} onRemove={removeCategory}
+        note="Used across Items, Orders and Inventory. Removing a category here won't change items already tagged with it." />
+      <TagList title="Item brands" kind="brand" names={brands} onAdd={addBrand} onRemove={removeBrand}
+        note="Used to filter and tag items on the Items page. Removing a brand here won't change items already tagged with it." />
+
+      <GroupLabel>WhatsApp</GroupLabel>
+      <Group className="p-4">
+        <Field label="Business WhatsApp number (with country code)">
+          <TextInput type="tel" value={local.businessWhatsApp || ""} placeholder="+91 98765 43210" onChange={(e) => set("businessWhatsApp", e.target.value)} />
+        </Field>
+      </Group>
+
+      <GroupLabel>UPI payments (customer portal)</GroupLabel>
+      <p className="mb-2 px-1 text-caption text-mute">
+        Customers who owe money see a "Pay now" button on your portal. It opens GPay or PhonePe with the amount filled in, and the payment goes straight to this UPI ID. Leave it empty to hide the button.
+      </p>
+      <Group className="p-4">
+        <Field label="Shop UPI ID">
+          <TextInput value={local.upiId || ""} placeholder="shopname@okicici" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            onChange={(e) => set("upiId", e.target.value.trim())} />
+        </Field>
+      </Group>
+      <p className="mt-2 px-1 text-caption text-mute">
+        A business (merchant) UPI ID works best. Test it once with ₹1 from your own phone. Payments are not added to the app by themselves: when money arrives, record it in Payments as you do today.
+      </p>
+
+      <GroupLabel>Staff approval limit</GroupLabel>
+      <p className="mb-2 px-1 text-caption text-mute">
+        A manual purchase a staff member creates above this amount waits for your approval instead of going through right away. Set to 0 to turn this off. Your own purchases are never gated, whatever this says.
+      </p>
+      <Group className="p-4">
+        <Field label={`Approval limit (${local.currency || "₹"})`}>
+          <TextInput type="number" min={0} inputMode="decimal" value={local.approvalThreshold ?? 0} placeholder="0 = disabled"
+            onChange={(e) => set("approvalThreshold", Number(e.target.value))} />
+        </Field>
+      </Group>
+
       <StaffManagementCard />
-      <Card className="space-y-3">
-        <h3 className="text-sm font-semibold text-ink">Export your data</h3>
-        <p className="text-xs text-faint">
-          Download everything — customers, items, orders, expenses, payments, purchases, ledger entries and more —
-          as a single file. Useful as a manual backup, or to work with your data in Excel.
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => runExport("excel")}
-            disabled={exporting !== null}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-40"
-          >
-            {exporting === "excel" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            Export to Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => runExport("json")}
-            disabled={exporting !== null}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line px-3 py-2.5 text-xs font-semibold text-ink/70 disabled:opacity-40"
-          >
-            {exporting === "json" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            Export to JSON
-          </button>
-        </div>
-        {exportError && <p className="text-xs font-medium text-bad-600">{exportError}</p>}
-      </Card>
+
+      <GroupLabel>Export your data</GroupLabel>
+      <p className="mb-2 px-1 text-caption text-mute">
+        Download everything (customers, items, orders, expenses, payments, purchases, ledger entries and more) as a single file. Useful as a manual backup, or to work with your data in Excel.
+      </p>
+      <Group>
+        <ActionRow icon={exportIcon("excel")} label="Export to Excel" disabled={exporting !== null} onClick={() => runExport("excel")} />
+        <ActionRow icon={exportIcon("json")} label="Export to JSON" disabled={exporting !== null} onClick={() => runExport("json")} />
+      </Group>
+      {exportError && <p role="alert" className="mt-2 px-1 text-caption text-bad-600">{exportError}</p>}
+
       <BackupCard />
       <ChangePinCard />
-      <PillButton disabled={!dirty} onClick={() => setSettings(local)} className="w-full justify-center">Save changes</PillButton>
+
+      <div className="mt-8">
+        {dirty && <p className="mb-2 px-1 text-center text-caption text-mute">You have changes that aren't saved yet.</p>}
+        <PrimaryButton disabled={!dirty} onClick={() => setSettings(local)}>Save changes</PrimaryButton>
+      </div>
     </div>
   );
 }

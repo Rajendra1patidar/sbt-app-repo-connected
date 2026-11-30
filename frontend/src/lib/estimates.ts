@@ -1,4 +1,5 @@
 import { daysBetween } from "./money";
+import type { BillDocument, Estimate, Payment } from "../types";
 
 /** Today as a local YYYY-MM-DD (not UTC), so "due today" means today where the shop is. */
 export function localToday(d: Date = new Date()): string {
@@ -23,7 +24,7 @@ export interface EstimateState {
   daysLate: number;
 }
 
-const num = (v: any) => Number(v) || 0;
+const num = (v: unknown) => Number(v) || 0;
 
 /**
  * One place that decides what an estimate's chip says.
@@ -31,7 +32,7 @@ const num = (v: any) => Number(v) || 0;
  *   Overdue  — unpaid (or part paid) and past its due date
  *   Part paid / Due — everything else that still owes something
  */
-export function estimateState(e: any, todayStr: string = localToday()): EstimateState {
+export function estimateState(e: Partial<BillDocument>, todayStr: string = localToday()): EstimateState {
   const total = num(e.total);
   const paid = num(e.amountPaid);
   const balance = Math.max(0, Math.round((total - paid) * 100) / 100);
@@ -55,7 +56,7 @@ export function matchesTab(state: EstimateState, tab: EstimateTab): boolean {
   return state.key === "due" || state.key === "partial"; // still open, not late yet
 }
 
-export function openBalance(estimates: any[], todayStr = localToday()) {
+export function openBalance(estimates: Partial<BillDocument>[], todayStr = localToday()) {
   let receivable = 0, overdue = 0, overdueCount = 0;
   for (const e of estimates) {
     const s = estimateState(e, todayStr);
@@ -68,7 +69,7 @@ export function openBalance(estimates: any[], todayStr = localToday()) {
 
 /* ---------------------------------------------------------------- grouping */
 
-export interface DocGroup { key: string; label: string; docs: any[]; total: number; collapsible: boolean }
+export interface DocGroup<T = Estimate> { key: string; label: string; docs: T[]; total: number; collapsible: boolean }
 
 function mondayOf(d: Date): Date {
   const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -78,14 +79,14 @@ function mondayOf(d: Date): Date {
 }
 
 /** "This week", then one group per month, newest first. Months are collapsible. */
-export function groupByRecency(docs: any[], now: Date = new Date()): DocGroup[] {
+export function groupByRecency<T extends Partial<BillDocument>>(docs: T[], now: Date = new Date()): DocGroup<T>[] {
   const weekStart = localToday(mondayOf(now));
   const thisMonth = localToday(now).slice(0, 7);
-  const groups: DocGroup[] = [];
-  const byKey = new Map<string, DocGroup>();
-  const sum = (list: any[]) => list.reduce((s, d) => s + (d.deleted ? 0 : num(d.total)), 0);
+  const groups: DocGroup<T>[] = [];
+  const byKey = new Map<string, DocGroup<T>>();
+  const sum = (list: T[]) => list.reduce((s, d) => s + (d.deleted ? 0 : num(d.total)), 0);
 
-  const push = (key: string, label: string, collapsible: boolean, doc: any) => {
+  const push = (key: string, label: string, collapsible: boolean, doc: T) => {
     let g = byKey.get(key);
     if (!g) { g = { key, label, docs: [], total: 0, collapsible }; byKey.set(key, g); groups.push(g); }
     g.docs.push(doc);
@@ -106,7 +107,7 @@ export function groupByRecency(docs: any[], now: Date = new Date()): DocGroup[] 
   return groups;
 }
 
-export function sortNewest(docs: any[]): any[] {
+export function sortNewest<T extends Partial<BillDocument>>(docs: T[]): T[] {
   return [...docs].sort((a, b) => {
     const da = String(a.date || ""), db = String(b.date || "");
     if (da !== db) return da < db ? 1 : -1;
@@ -120,7 +121,7 @@ export function sortNewest(docs: any[]): any[] {
  * "Paid 3 of the last 4 estimates after the due date." — how this customer has
  * actually behaved on their recent paid bills, using the payment dates we hold.
  */
-export function paymentHabit(doc: any, estimates: any[], payments: any[]): { late: number; of: number } | null {
+export function paymentHabit(doc: Partial<BillDocument>, estimates: Estimate[], payments: Payment[]): { late: number; of: number } | null {
   if (!doc.customerId) return null;
   const recentPaid = sortNewest(estimates.filter((e) => !e.deleted && e.id !== doc.id && e.customerId === doc.customerId && e.status === "Paid" && e.dueDate)).slice(0, 4);
   if (recentPaid.length < 2) return null;

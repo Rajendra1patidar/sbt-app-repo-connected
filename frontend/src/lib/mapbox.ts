@@ -1,4 +1,4 @@
-export const MAPBOX_TOKEN = (import.meta as any).env?.VITE_MAPBOX_TOKEN || "";
+export const MAPBOX_TOKEN: string = import.meta.env?.VITE_MAPBOX_TOKEN || "";
 
 // Shree Balaji Traders' customers are concentrated in Rajgarh and Shajapur
 // districts (Madhya Pradesh) — Sarangpur, where the business is based, sits
@@ -14,7 +14,10 @@ export const SERVICE_REGION_CENTER: [number, number] = [76.483, 23.594];
 export const SERVICE_REGION_BBOX: [number, number, number, number] = [75.6, 23.05, 77.3, 24.4];
 export const SERVICE_REGION_DEFAULT_ZOOM = 9;
 
-let mapboxLoadPromise: Promise<any> | null = null;
+/** The mapbox-gl library, for typing only (this does not put it in the main download: it is loaded on demand below). */
+export type MapboxGL = typeof import("mapbox-gl").default;
+
+let mapboxLoadPromise: Promise<MapboxGL> | null = null;
 
 /**
  * Loads the mapbox-gl library (already installed via npm) and its stylesheet, and sets the
@@ -23,12 +26,12 @@ let mapboxLoadPromise: Promise<any> | null = null;
  * Neither is part of the main app download or the offline cache (about 1.9 MB of script): they
  * are fetched the first time a map opens. A map needs the internet for its tiles anyway.
  */
-export function loadMapbox(): Promise<any> {
+export function loadMapbox(): Promise<MapboxGL> {
   if (!MAPBOX_TOKEN) return Promise.reject(new Error("no-api-key"));
   if (mapboxLoadPromise) return mapboxLoadPromise;
   mapboxLoadPromise = Promise.all([import("mapbox-gl"), import("mapbox-gl/dist/mapbox-gl.css")])
     .then(([mod]) => {
-      const mapboxgl = (mod as any).default || mod;
+      const mapboxgl = ((mod as unknown as { default?: MapboxGL }).default || mod) as MapboxGL;
       mapboxgl.accessToken = MAPBOX_TOKEN;
       return mapboxgl;
     })
@@ -70,6 +73,6 @@ export async function suggestPlaces(query: string): Promise<Array<{ lat: number;
   const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${MAPBOX_TOKEN}&limit=5&country=IN&bbox=${SERVICE_REGION_BBOX.join(",")}&proximity=${SERVICE_REGION_CENTER.join(",")}`;
   const res = await fetch(url);
   if (!res.ok) return [];
-  const data = await res.json();
-  return (data.features || []).map((f: any) => ({ lat: f.center[1], lng: f.center[0], place_name: f.place_name }));
+  const data: { features?: { center: [number, number]; place_name: string }[] } = await res.json();
+  return (data.features || []).map((f) => ({ lat: f.center[1], lng: f.center[0], place_name: f.place_name }));
 }

@@ -1,10 +1,11 @@
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Upload, Loader2, Link2 } from "lucide-react";
 import { uploadPortalFile } from "../../lib/portalUpload";
+import { SecondaryButton, TextInput, cx } from "../ui/kit";
 
 const matches = (file: File, accept: string) => accept.split(",").some((t) => t.trim() === file.type);
 
-/** Pick files from your computer (or drag them in) → uploads to Cloudinary → reports the resulting URLs. */
+/** Pick files (or drag them in on a computer) → uploads to Cloudinary → reports the resulting URLs. */
 export function PortalUploadButton({ label, accept, multiple, onUploaded }: {
   label: string; accept: string; multiple?: boolean; onUploaded: (urls: string[]) => void;
 }) {
@@ -32,18 +33,17 @@ export function PortalUploadButton({ label, accept, multiple, onUploaded }: {
 
   return (
     <div
-      className={`inline-flex flex-col gap-1 rounded-xl border-2 border-dashed p-2 transition ${over ? "border-blue-600 bg-blue-50" : "border-slate-300"}`}
+      className={cx("inline-flex flex-col gap-1 rounded-control transition", over && "ring-2 ring-brand-500/40")}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); run(Array.from(e.dataTransfer.files)); }}
     >
-      <button type="button" disabled={busy} onClick={() => ref.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-medium text-blue-700 disabled:opacity-60">
-        {busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+      <SecondaryButton size="md" full={false} disabled={busy} onClick={() => ref.current?.click()} className="flex items-center gap-2 px-4 !text-[15px]">
+        {busy ? <Loader2 size={16} aria-hidden="true" className="animate-spin" /> : <Upload size={16} aria-hidden="true" />}
         {busy ? `Uploading ${pct}%` : label}
-      </button>
-      <span className="px-1 text-[12px] text-slate-500">…or drag files here from your computer</span>
+      </SecondaryButton>
       <input ref={ref} type="file" accept={accept} multiple={multiple} className="hidden" onChange={(e) => { const f = Array.from(e.target.files || []); e.target.value = ""; run(f); }} />
-      {error && <span role="alert" className="max-w-xs px-1 text-xs text-red-700">{error}</span>}
+      {error && <span role="alert" className="max-w-xs px-1 text-caption text-bad-600">{error}</span>}
     </div>
   );
 }
@@ -59,11 +59,11 @@ export function AddByLink({ placeholder, onAdd }: { placeholder: string; onAdd: 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
-        <Link2 size={14} className="text-slate-500" />
-        <input aria-label={placeholder} className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm" placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} />
-        <button type="button" onClick={add} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Add</button>
+        <Link2 size={18} aria-hidden="true" className="shrink-0 text-mute" />
+        <TextInput aria-label={placeholder} className="min-w-0 flex-1" placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} />
+        <SecondaryButton size="md" full={false} onClick={add} className="shrink-0 px-4">Add</SecondaryButton>
       </div>
-      {err && <span role="alert" className="text-xs text-red-700">{err}</span>}
+      {err && <span role="alert" className="px-1 text-caption text-bad-600">{err}</span>}
     </div>
   );
 }

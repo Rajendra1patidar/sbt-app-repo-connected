@@ -1,28 +1,39 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { History, Loader2, Search } from "lucide-react";
-import { Card, EmptyState } from "../common/UIPrimitives";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
+import { EmptyNote, FilterChips } from "../ui/blocks";
+import { Group, GroupLabel, GroupRow, SearchField, StatusChip, type ChipTone } from "../ui/kit";
 
 /* ---- Audit Log ----
- * Read-only view over AuditLog (see backend/models/AuditLog.js) — every
- * create/edit/delete recorded across the app, with who did it and when.
- * Owner-only: the API returns 403 for a staff login, surfaced below as a
- * plain message rather than a crash. Fetches on its own, same pattern as
- * StockAdjustmentHistoryView — this is looked at occasionally, not on
- * every screen load.
+ * Read-only view over AuditLog (see backend/models/AuditLog.js): every create/edit/delete recorded across
+ * the app, with who did it and when, newest first and grouped by day. Owner-only: the API returns 403 for a
+ * staff login, surfaced below as a plain message rather than a crash. Fetches on its own, same pattern as
+ * StockAdjustmentHistoryView: this is looked at occasionally, not on every screen load.
  */
 
-const ACTION_STYLES: Record<string, string> = {
-  create: "bg-good-50 text-good-700",
-  update: "bg-advance-50 text-advance-700",
-  delete: "bg-bad-50 text-bad-700",
+const ACTION_CHIP: Record<string, { tone: ChipTone; label: string }> = {
+  create: { tone: "gain", label: "Created" },
+  update: { tone: "action", label: "Edited" },
+  delete: { tone: "risk", label: "Deleted" },
 };
+const PAGE = 100;
 
-function formatWhen(iso?: string) {
-  if (!iso) return "";
+// The day an entry belongs to on this phone's clock, as a sortable key and as a label.
+const dayKey = (iso?: string) => {
+  if (!iso) return "unknown";
   const d = new Date(iso);
-  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+function dayLabel(key: string) {
+  if (key === "unknown") return "Earlier";
+  const now = new Date();
+  const todayKey = dayKey(now.toISOString());
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  if (key === todayKey) return "Today";
+  if (key === dayKey(y.toISOString())) return "Yesterday";
+  const [yy, mm, dd] = key.split("-").map(Number);
+  return new Date(yy, mm - 1, dd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: yy === now.getFullYear() ? undefined : "numeric" });
 }
+const timeOf = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "");
 
 export function AuditLogView() {
   const [loading, setLoading] = useState(true);
@@ -30,6 +41,7 @@ export function AuditLogView() {
   const [rows, setRows] = useState<any[]>([]);
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState<string>("");
+  const [shown, setShown] = useState(PAGE);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,69 +69,62 @@ export function AuditLogView() {
     return out;
   }, [rows, search, actionFilter]);
 
+  // A long log would be thousands of rows: draw the newest 100 and let the person ask for more.
+  const visible = filtered.slice(0, shown);
+  const days: { key: string; rows: any[] }[] = [];
+  visible.forEach((r) => {
+    const key = dayKey(r.createdAt);
+    const last = days[days.length - 1];
+    if (last && last.key === key) last.rows.push(r);
+    else days.push({ key, rows: [r] });
+  });
+
   return (
-    <div className="space-y-4 px-5 pb-28">
-      <Card className="space-y-1">
-        <div className="flex items-center gap-2">
-          <History size={17} className="text-mute" />
-          <h3 className="font-display text-base font-semibold text-ink">Audit Log</h3>
-        </div>
-        <p className="text-xs text-faint">
-          Every record created, edited, or deleted across the app, with who did it and when.
-        </p>
-      </Card>
+    <div className="px-5 pb-28 md:pb-12">
+      <p className="mt-3 px-1 text-caption text-mute">Every record created, edited or deleted across the app, with who did it and when.</p>
 
-      <div className="relative">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by record, item, or who..."
-          className="w-full rounded-xl border border-line bg-card py-2.5 pl-9 pr-3 text-sm"
-        />
-      </div>
-
-      <div className="flex gap-2">
-        {["", "create", "update", "delete"].map((a) => (
-          <button
-            key={a || "all"}
-            onClick={() => setActionFilter(a)}
-            className={`rounded-pill px-3 py-1.5 text-xs font-semibold capitalize ${
- actionFilter === a ? "bg-brand-500 text-white" : "bg-card border border-line text-mute"
- }`}
-          >
-            {a || "All"}
-          </button>
-        ))}
-      </div>
+      <SearchField className="mt-3 !h-11" value={search} onChange={(v) => { setSearch(v); setShown(PAGE); }} placeholder="Search by record, item or who" ariaLabel="Search the audit log" />
+      <FilterChips className="mt-3" ariaLabel="Filter by action" value={actionFilter} onChange={(v) => { setActionFilter(v); setShown(PAGE); }}
+        options={[{ value: "", label: "All" }, { value: "create", label: "Created" }, { value: "update", label: "Edited" }, { value: "delete", label: "Deleted" }]} />
 
       {loading ? (
-        <div className="flex items-center justify-center py-10 text-faint"><Loader2 size={20} className="animate-spin" /></div>
+        <p className="py-10 text-center text-[15px] text-mute">Loading…</p>
       ) : error ? (
-        <Card><p className="text-center text-sm text-bad-600">{error}</p></Card>
+        <Group className="mt-4"><p role="alert" className="px-4 py-8 text-center text-[15px] text-bad-600">{error}</p></Group>
       ) : filtered.length === 0 ? (
-        <Card><EmptyState text="No activity recorded yet." /></Card>
+        <Group className="mt-4"><EmptyNote text={rows.length === 0 ? "No activity recorded yet." : "Nothing matches."} /></Group>
       ) : (
-        <div className="space-y-2">
-          {filtered.map((r) => (
-            <Card key={r.id} className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-semibold text-ink truncate">
-                  {r.model}{r.label ? ` · ${r.label}` : ""}
-                </p>
-                <p className="text-xs text-faint">
-                  {r.actorId?.name || "Unknown user"}{r.actorId?.role ? ` (${r.actorId.role})` : ""} · {formatWhen(r.createdAt)}
-                </p>
-                {r.changedFields?.length > 0 && (
-                  <p className="text-xs text-faint italic truncate">Changed: {r.changedFields.join(", ")}</p>
-                )}
-              </div>
-              <span className={`shrink-0 rounded-pill px-2.5 py-1 text-xs font-semibold capitalize ${ACTION_STYLES[r.action] || "bg-line text-mute"}`}>
-                {r.action}
-              </span>
-            </Card>
+        <>
+          {days.map((d) => (
+            <div key={d.key}>
+              <GroupLabel right={<span>{d.rows.length}</span>}>{dayLabel(d.key)}</GroupLabel>
+              <Group>
+                {d.rows.map((r) => {
+                  const chip = ACTION_CHIP[r.action] || { tone: "neutral" as ChipTone, label: String(r.action || "") };
+                  return (
+                    <GroupRow key={r.id} className="py-3">
+                      <div className="flex w-full min-w-0 items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words text-[16px] font-medium text-ink">{r.model}{r.label ? ` · ${r.label}` : ""}</p>
+                          <p className="text-caption text-mute">
+                            {r.actorId?.name || "Unknown user"}{r.actorId?.role ? ` (${r.actorId.role})` : ""} · {timeOf(r.createdAt)}
+                          </p>
+                          {r.changedFields?.length > 0 && <p className="break-words text-caption text-mute">Changed: {r.changedFields.join(", ")}</p>}
+                        </div>
+                        <StatusChip tone={chip.tone} small className="mt-0.5">{chip.label}</StatusChip>
+                      </div>
+                    </GroupRow>
+                  );
+                })}
+              </Group>
+            </div>
           ))}
-        </div>
+          {filtered.length > shown && (
+            <button type="button" onClick={() => setShown((n) => n + PAGE)} className="mt-3 h-11 w-full text-[15px] font-medium text-brand-600">
+              Show more ({filtered.length - shown} left)
+            </button>
+          )}
+        </>
       )}
     </div>
   );

@@ -43,9 +43,10 @@ async function undoPurchase(id: string) {
 async function undoPayment(id: string) {
   try {
     const result = await api.payments.remove(id);
-    useAppStore.setState((s: any) => ({
-      payments: s.payments.filter((x: any) => x.id !== id),
-      estimates: result?.invoice ? s.estimates.map((x: any) => (x.id === result.invoice.id ? result.invoice : x)) : s.estimates,
+    const invoice = result?.invoice;
+    useAppStore.setState((s) => ({
+      payments: s.payments.filter((x) => x.id !== id),
+      estimates: invoice ? s.estimates.map((x) => (x.id === invoice.id ? invoice : x)) : s.estimates,
     }));
   } catch { /* best effort */ }
 }
@@ -363,7 +364,7 @@ export function CaptureBar({ items, customers, vendors, estimates, currency, rol
 
 /* ---- confirm sheet for everything that isn't a sale ---- */
 
-function Which({ label, candidates, selected, onPick, nameOf }: { label: string; candidates: MatchCandidate[]; selected: any; onPick: (e: any) => void; nameOf: (e: any) => string }) {
+function Which<T extends { id: string }>({ label, candidates, selected, onPick, nameOf }: { label: string; candidates: MatchCandidate<T>[]; selected: T | null | undefined; onPick: (e: T) => void; nameOf: (e: T) => string }) {
   if (!candidates || candidates.length <= 1) return null;
   return (
     <div className="mt-4">

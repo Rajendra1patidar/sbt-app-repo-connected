@@ -21,6 +21,8 @@
  *      app starts, so anything an older open tab wrote late is picked up on the next start.
  */
 
+import { errorMessage } from "./errors";
+
 const DB_NAME = "sbt-offline";
 const STORE = "kv";
 
@@ -66,7 +68,7 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function txOptions(durable?: boolean): any {
+function txOptions(durable?: boolean): IDBTransactionOptions | undefined {
   // "strict" waits for the data to reach the disk (used for the queue of unsynced work).
   // Browsers that don't know the option ignore it.
   return durable ? { durability: "strict" } : undefined;
@@ -88,7 +90,7 @@ const idbBackend: Backend = {
   async set(key, text, opts) {
     const db = await openDb();
     return new Promise<void>((resolve, reject) => {
-      const tx = (db as any).transaction(STORE, "readwrite", txOptions(opts?.durable)) as IDBTransaction;
+      const tx = db.transaction(STORE, "readwrite", txOptions(opts?.durable));
       tx.objectStore(STORE).put(text, key);
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = () => reject(tx.error || new Error("Write failed"));
@@ -98,7 +100,7 @@ const idbBackend: Backend = {
   async update(key, fn, opts) {
     const db = await openDb();
     return new Promise<string>((resolve, reject) => {
-      const tx = (db as any).transaction(STORE, "readwrite", txOptions(opts?.durable)) as IDBTransaction;
+      const tx = db.transaction(STORE, "readwrite", txOptions(opts?.durable));
       const store = tx.objectStore(STORE);
       let next = "";
       const read = store.get(key);
@@ -227,8 +229,8 @@ export function importLegacy(
       const written = await b.update(key, (current) => merge(legacy as string, current), { durable: true });
       const readBack = await b.get(key);
       if (readBack !== written) throw new Error("the copy did not read back the same");
-    } catch (err: any) {
-      console.warn(`localDb: could not move "${KV_KEYS[key]}" to IndexedDB, keeping the old copy:`, err?.message || err);
+    } catch (err) {
+      console.warn(`localDb: could not move "${KV_KEYS[key]}" to IndexedDB, keeping the old copy:`, errorMessage(err) || err);
       return "kept-old-copy";
     }
 

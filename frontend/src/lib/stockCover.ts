@@ -1,3 +1,4 @@
+import type { Estimate, Godown, Item, Purchase, ReorderSuggestion, Vendor } from "../types";
 /**
  * Days of cover: how long the stock on hand lasts at the current pace.
  *
@@ -58,17 +59,17 @@ export interface CoverRow {
   label: string;
 }
 
-const num = (v: any) => Number(v) || 0;
+const num = (v: unknown) => Number(v) || 0;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 interface Inputs {
-  items: any[];
-  estimates: any[];
-  purchases?: any[];
-  vendors?: any[];
-  godowns?: any[];
+  items: Item[];
+  estimates: Estimate[];
+  purchases?: Purchase[];
+  vendors?: Vendor[];
+  godowns?: Godown[];
   /** Server pace suggestions, when present they win for items they cover. */
-  reorderSuggestions?: any[];
+  reorderSuggestions?: ReorderSuggestion[];
   now?: Date;
 }
 
@@ -95,14 +96,13 @@ export function computeCover({ items, estimates, purchases = [], vendors = [], g
     }
   }
 
-  const godownName = new Map<string, string>(godowns.map((g: any) => [String(g.id), g.name]));
-  const vendorById = new Map<string, any>(vendors.map((v: any) => [String(v.id), v]));
-  const serverPace = new Map<string, any>(reorderSuggestions.filter((s: any) => s.mode === "pace").map((s: any) => [String(s.itemId), s]));
+  const godownName = new Map<string, string>(godowns.map((g): [string, string] => [String(g.id), g.name]));
+  const vendorById = new Map<string, Vendor>(vendors.map((v): [string, Vendor] => [String(v.id), v]));
+  const serverPace = new Map<string, ReorderSuggestion>(reorderSuggestions.filter((s) => s.mode === "pace").map((s): [string, ReorderSuggestion] => [String(s.itemId), s]));
 
   // Most recent purchase per item → last price and the vendor you actually bought from.
-  const lastPurchase = new Map<string, any>();
+  const lastPurchase = new Map<string, Purchase>();
   for (const p of purchases) {
-    if (p.deleted) continue;
     const prev = lastPurchase.get(String(p.itemId));
     if (!prev || String(p.date || "") >= String(prev.date || "")) lastPurchase.set(String(p.itemId), p);
   }
@@ -126,9 +126,9 @@ export function computeCover({ items, estimates, purchases = [], vendors = [], g
     }
 
     const holdings: GodownHolding[] = (it.stockByGodown || [])
-      .map((g: any) => ({ id: String(g.godownId), name: godownName.get(String(g.godownId)) || "Godown", qty: isWeight ? num(g.stockKg) : num(g.stock) }))
-      .filter((g: GodownHolding) => g.qty > 0)
-      .sort((a: GodownHolding, b: GodownHolding) => b.qty - a.qty);
+      .map((g) => ({ id: String(g.godownId), name: godownName.get(String(g.godownId)) || "Godown", qty: isWeight ? num(g.stockKg) : num(g.stock) }))
+      .filter((g) => g.qty > 0)
+      .sort((a, b) => b.qty - a.qty);
 
     let mainGodownId: string | null = null;
     if (rec && rec.byGodown.size > 0) {
@@ -144,13 +144,13 @@ export function computeCover({ items, estimates, purchases = [], vendors = [], g
     const lastRate = num(last?.rate) || num(it.purchasePrice) || undefined;
 
     let suggestQty = 0;
-    if (server && server.suggestedQty > 0) suggestQty = num(server.suggestedQty);
+    if (server && server.suggestedQty != null && server.suggestedQty > 0) suggestQty = num(server.suggestedQty);
     else if (perDay && perDay > 0) suggestQty = Math.max(0, Math.ceil(perDay * (lead + BUFFER_DAYS) - stock));
     // Round big suggestions to something you'd actually say out loud: 200 kg, not 197.
     if (suggestQty >= 50) suggestQty = Math.ceil(suggestQty / 10) * 10;
 
     // Without enough sales to trust a pace, fall back to the item's own low-stock level.
-    const lowLevel = it.lowStock != null && it.lowStock !== "" ? num(it.lowStock) : 5;
+    const lowLevel = it.lowStock != null && (it.lowStock as unknown) !== "" ? num(it.lowStock) : 5;
     const low = days == null && num(it.stock) <= lowLevel;
     const roundedDays = days != null ? Math.round(days) : null;
 

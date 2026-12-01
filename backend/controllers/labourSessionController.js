@@ -1,4 +1,7 @@
 const LabourSession = require("../models/LabourSession");
+const Document = require("../models/Document");
+const Item = require("../models/Item");
+const { estimateMaterials, loggedAgainst, overLogMessage } = require("../utils/labourEstimate");
 
 // fixed per-unit rates — not user-editable per session (unlike "Other")
 const RATES = { cement: 4, saria: 20, balu: 5 };
@@ -27,11 +30,45 @@ module.exports = {
   create: async (req, res, next) => {
     try {
       const v = req.body;
+      const kind = v.kind === "misc" ? "misc" : "estimate";
+
+      // A miscellaneous session is a flat amount for a job (truck unloading, shifting stock…): no
+      // estimate, no per-unit materials. It is stored through the existing "Other" fields, so every
+      // total and report that already reads those keeps working.
+      if (kind === "misc") {
+        v.estimateId = undefined;
+        v.cementQty = 0;
+        v.sariaQty = 0;
+        v.baluQty = 0;
+        v.otherIncluded = true;
+      }
+
       const total = computeTotal(v);
+      if (!(total > 0)) return res.status(400).json({ message: "A session needs an amount greater than zero." });
+
+      // Logging against an estimate: it must be one of this owner's live estimates, and the session
+      // may not take more cement/saria than the earlier sessions on it have left. This is what stops
+      // an estimate being paid twice, whichever device the second session comes from.
+      let estimateNumber;
+      if (kind === "estimate" && v.estimateId) {
+        const doc = await Document.findOne({ _id: v.estimateId, owner: req.userId, type: "estimate" }).lean();
+        if (!doc || doc.deleted) return res.status(404).json({ message: "That estimate no longer exists." });
+        estimateNumber = doc.number;
+        const itemIds = [...new Set((doc.lines || []).map((l) => String(l.itemId)).filter(Boolean))];
+        const items = await Item.find({ _id: { $in: itemIds }, owner: req.userId }).select("category").lean();
+        const categoryById = Object.fromEntries(items.map((it) => [String(it._id), it.category]));
+        const earlier = await LabourSession.find({ owner: req.userId, estimateId: doc._id }).select("cementQty sariaQty").lean();
+        const problem = overLogMessage(estimateMaterials(doc, (id) => categoryById[id]), loggedAgainst(earlier), v);
+        if (problem) return res.status(409).json({ message: problem });
+      }
+
       const session = await LabourSession.create({
         owner: req.userId,
+        kind,
+        workType: kind === "misc" ? String(v.workType || "").trim() : "",
         customerId: v.customerId || undefined,
         estimateId: v.estimateId || undefined,
+        estimateNumber,
         date: v.date || new Date().toISOString().slice(0, 10),
         time: v.time ? new Date(v.time) : new Date(),
         workers: Array.isArray(v.workers) ? v.workers.filter(Boolean) : [],

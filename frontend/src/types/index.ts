@@ -240,9 +240,17 @@ export interface Contractor extends Stamped {
   phone?: string;
 }
 
+export type LabourSessionKind = "estimate" | "misc";
+
 export interface LabourSession extends Stamped {
   customerId?: Id;
   estimateId?: Id;
+  /** EST-0412: kept on the session so the Labour list can show it without loading estimates. */
+  estimateNumber?: string;
+  /** "estimate" = materials moved for an estimate; "misc" = a flat-amount job. Older sessions read back as "estimate". */
+  kind?: LabourSessionKind;
+  /** Miscellaneous only: Truck unloading, Shifting stock, Godown cleaning or Other. */
+  workType?: string;
   date: string;
   /** ISO time the session was logged. */
   time: string;

@@ -9,7 +9,8 @@ import { inr } from "../../lib/money";
 
 /* ---- Labour ----
  * What the loading crew earned: today's total, today's sessions, each worker's share, and a date range
- * of earlier days. A session is logged from the "+" (the sheet in modals/LabourSessionSheet.tsx).
+ * of earlier days. A session is logged from the "+" (the sheet in modals/LabourSessionSheet.tsx), either
+ * from one of today's estimates (the row shows its number) or as miscellaneous work (the chip shows the kind of work).
  * Each session's total is shared work: when several workers logged it, it is split evenly between them. */
 
 export function LabourTrackingView({ sessions, onRemove, currency, customers, openModal }: any) {
@@ -68,12 +69,13 @@ export function LabourTrackingView({ sessions, onRemove, currency, customers, op
               <div className="min-w-0 flex-1">
                 <p className="text-lead font-medium text-ink">{(s.workers || []).join(", ") || "—"}</p>
                 {s.customerId && <p className="truncate text-caption text-brand-600">{customerById(s.customerId)?.name || "Unknown customer"}</p>}
+                {s.estimateNumber && <p className="text-caption text-mute">{s.estimateNumber}</p>}
                 {s.note && <p className="text-caption italic text-mute">{s.note}</p>}
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {s.cementQty > 0 && materialChip("cement", "Cement", s.cementQty * LABOUR_RATES.cement)}
                   {s.sariaQty > 0 && materialChip("saria", "Saria", s.sariaQty * LABOUR_RATES.saria)}
                   {s.baluQty > 0 && materialChip("balu", "Balu", s.baluQty * LABOUR_RATES.balu)}
-                  {s.otherIncluded && materialChip("other", "Other", Number(s.otherAmount || 0))}
+                  {s.otherIncluded && materialChip("other", s.workType || "Other", Number(s.otherAmount || 0))}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
